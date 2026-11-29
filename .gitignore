@@ -1,0 +1,33 @@
+# Python & virtual environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets & environment variables (OpenRouter key, Dyson credentials)
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Local telemetry data, logs & Syncthing temp/conflict files
+*.csv
+*.log
+*.sqlite
+*.db
+.stfolder/
+*.sync-conflict-*
+~syncthing~*
+
+# Editors & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
