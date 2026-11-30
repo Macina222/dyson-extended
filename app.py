@@ -106,6 +106,23 @@ FREE_MODEL_PRESETS = [
 
 st.set_page_config(page_title="Dyson Air Analyzer", layout="wide")
 
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
+    html, body, .stApp, .stMarkdown, p, label, button, input, select, textarea,
+    h1, h2, h3, h4, h5, h6, [data-testid="stTabs"] button {
+        font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif !important;
+        font-variant-numeric: tabular-nums;
+    }
+    code, pre, .stCode {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 ICONS = {
     "pulse": '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
     "shield": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
@@ -121,6 +138,7 @@ ICONS = {
     "filter": '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
     "chart": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
     "sparkles": '<path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/><path d="m5.6 5.6 2.1 2.1"/><path d="m16.3 16.3 2.1 2.1"/><path d="m18.4 5.6-2.1 2.1"/><path d="m7.7 16.3-2.1 2.1"/>',
+    "outdoor": '<path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/>',
 }
 
 
@@ -302,6 +320,190 @@ def fetch_outdoor_warsaw() -> dict | None:
         return None
 
 
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> pd.Series:
+    """Fetch daily mean outdoor PM2.5 for Warsaw over [start_date, end_date] via Open-Meteo."""
+    url = (
+        f"https://air-quality-api.open-meteo.com/v1/air-quality"
+        f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+        f"&hourly=pm2_5&start_date={start_date}&end_date={end_date}&timezone=Europe%2FWarsaw"
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            hourly = json.loads(r.read().decode("utf-8")).get("hourly", {})
+        times = hourly.get("time") or []
+        vals = hourly.get("pm2_5") or []
+        if not times or not vals:
+            return pd.Series(dtype=float)
+        s = pd.Series(vals, index=pd.to_datetime(times), dtype="float")
+        return s.resample("1D").mean().dropna()
+    except Exception:
+        return pd.Series(dtype=float)
+
+
+def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
+    """Compute top compact KPI strip metrics and deltas vs previous period."""
+    has_prev = len(prev_df) >= 30
+
+    def _good_pct(d: pd.DataFrame) -> float | None:
+        t_cols = [classify_series(d[c], c) for c in CORE_POLLUTANTS if c in d.columns and d[c].notna().any()]
+        if not t_cols:
+            return None
+        return round(float((pd.concat(t_cols, axis=1).max(axis=1) == 0).mean() * 100.0), 1)
+
+    def _avg(d: pd.DataFrame, col: str) -> float | None:
+        if col not in d.columns or not d[col].notna().any():
+            return None
+        return round(float(d[col].dropna().mean()), 1)
+
+    good_cur = _good_pct(cur_df)
+    good_prev = _good_pct(prev_df) if has_prev else None
+    pm25_cur = _avg(cur_df, "pm25_app")
+    pm25_prev = _avg(prev_df, "pm25_app") if has_prev else None
+    voc_cur = _avg(cur_df, "voc_app")
+    voc_prev = _avg(prev_df, "voc_app") if has_prev else None
+
+    dt_h = cur_df.index.to_series().diff().dt.total_seconds().div(3600.0).clip(upper=0.25).fillna(0.0)
+    active_h = (
+        round(float((dt_h * (cur_df["fpwr"].astype(str).str.upper() == "ON")).sum()), 1)
+        if "fpwr" in cur_df.columns
+        else None
+    )
+    mist_h = (
+        round(float((dt_h * (cur_df["msta"].astype(str).str.upper() == "HUMD")).sum()), 1)
+        if "msta" in cur_df.columns
+        else None
+    )
+
+    refills = None
+    if "wacd" in cur_df.columns:
+        w_s = cur_df["wacd"].fillna("").astype(str).str.strip().str.upper()
+        valid_w = w_s[w_s != ""]
+        if not valid_w.empty:
+            is_alert = valid_w != "NONE"
+            refills = int(((~is_alert) & (is_alert.shift(1, fill_value=False))).sum())
+
+    water_l = round(mist_h * 0.21, 1) if mist_h is not None else None
+
+    return {
+        "has_prev": has_prev,
+        "good_pct": good_cur,
+        "good_delta": round(good_cur - good_prev, 1) if (good_cur is not None and good_prev is not None) else None,
+        "pm25_avg": pm25_cur,
+        "pm25_delta": round(pm25_cur - pm25_prev, 1) if (pm25_cur is not None and pm25_prev is not None) else None,
+        "voc_avg": voc_cur,
+        "voc_delta": round(voc_cur - voc_prev, 1) if (voc_cur is not None and voc_prev is not None) else None,
+        "active_h": active_h,
+        "mist_h": mist_h,
+        "water_l": water_l,
+        "refills": refills,
+    }
+
+
+def build_calendar_heatmap(cur_df: pd.DataFrame) -> go.Figure:
+    """Build a Day-of-Week x Week calendar heatmap colored by daily mean PM2.5."""
+    days_idx = pd.date_range(cur_df.index.min().normalize(), cur_df.index.max().normalize(), freq="1D")
+    daily_pm = cur_df["pm25_app"].resample("1D").mean() if "pm25_app" in cur_df.columns else pd.Series(dtype=float)
+    daily_pm_max = cur_df["pm25_app"].resample("1D").max() if "pm25_app" in cur_df.columns else pd.Series(dtype=float)
+
+    t_cols = [classify_series(cur_df[c], c) for c in CORE_POLLUTANTS if c in cur_df.columns and cur_df[c].notna().any()]
+    if t_cols:
+        good_s = (pd.concat(t_cols, axis=1).max(axis=1) == 0).astype(float).resample("1D").mean() * 100.0
+    else:
+        good_s = pd.Series(dtype=float)
+
+    dt_h = cur_df.index.to_series().diff().dt.total_seconds().div(3600.0).clip(upper=0.25).fillna(0.0)
+    mist_daily = (
+        (dt_h * (cur_df["msta"].astype(str).str.upper() == "HUMD")).resample("1D").sum()
+        if "msta" in cur_df.columns
+        else pd.Series(dtype=float)
+    )
+
+    first_monday = days_idx[0] - pd.Timedelta(days=days_idx[0].weekday())
+    n_weeks = ((days_idx[-1] - first_monday).days // 7) + 1
+
+    z = np.full((n_weeks, 7), np.nan)
+    text_grid = [["" for _ in range(7)] for _ in range(n_weeks)]
+    hover_grid = [["" for _ in range(7)] for _ in range(n_weeks)]
+    week_labels = [
+        (first_monday + pd.Timedelta(weeks=w)).strftime("%d %b") for w in range(n_weeks)
+    ]
+
+    for d in days_idx:
+        w = (d - first_monday).days // 7
+        dow = d.weekday()
+        d_key = d
+        pm_val = float(daily_pm.get(d_key, np.nan))
+        pm_mx = float(daily_pm_max.get(d_key, np.nan))
+        gd = float(good_s.get(d_key, np.nan))
+        mh = float(mist_daily.get(d_key, 0.0)) if d_key in mist_daily.index else 0.0
+
+        text_grid[w][dow] = d.strftime("%d")
+        if pd.notna(pm_val):
+            z[w, dow] = pm_val
+            hover_grid[w][dow] = (
+                f"<b>{d.strftime('%a %d %b %Y')}</b><br>"
+                f"Mean PM2.5: {pm_val:.1f} µg/m³<br>"
+                f"Peak PM2.5: {pm_mx:.1f} µg/m³<br>"
+                f"Good AQI: {gd:.1f}%<br>"
+                f"Mist: {mh:.1f} h"
+            )
+        else:
+            hover_grid[w][dow] = f"<b>{d.strftime('%a %d %b %Y')}</b><br>No data"
+
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=z,
+            x=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            y=week_labels,
+            text=text_grid,
+            texttemplate="%{text}",
+            hovertext=hover_grid,
+            hoverinfo="text",
+            colorscale=[
+                [0.0, "#166534"],
+                [0.25, "#22C55E"],
+                [0.5, "#EAB308"],
+                [0.75, "#F97316"],
+                [1.0, "#EF4444"],
+            ],
+            zmin=0,
+            zmax=max(35.0, float(np.nanmax(z)) if np.isfinite(z).any() else 35.0),
+            colorbar=dict(title="PM2.5"),
+            xgap=4,
+            ygap=4,
+        )
+    )
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(
+        height=max(210, 48 * n_weeks + 60),
+        margin=dict(l=10, r=10, t=10, b=10),
+    )
+    return fig
+
+
+def build_routine_heatmap(cur_df: pd.DataFrame, col: str) -> go.Figure:
+    """Build a 7x24 (Day of Week x Hour) heatmap for recurring daily patterns."""
+    s = cur_df[col].dropna() if col in cur_df.columns else pd.Series(dtype=float)
+    tmp = pd.DataFrame({"val": s, "dow": s.index.day_of_week, "hour": s.index.hour})
+    piv = tmp.pivot_table(index="dow", columns="hour", values="val", aggfunc="mean")
+    piv = piv.reindex(index=range(7), columns=range(24))
+    dow_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=piv.values,
+            x=[f"{h:02d}:00" for h in range(24)],
+            y=dow_names,
+            colorscale="Turbo" if col in ("pm25_app", "voc_app") else "Viridis",
+            colorbar=dict(title=UNITS.get(col, "")),
+            hoverongaps=False,
+        )
+    )
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(height=280, margin=dict(l=10, r=10, t=10, b=10))
+    return fig
+
+
 def evaluate_ventilation(
     indoor_pm25: float | None,
     outdoor: dict | None,
@@ -446,7 +648,7 @@ def pollutant_card_html(item: dict, spark_html: str = "", range_label: str = "")
         """
 
     return f"""
-    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px;">
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
             <span style="font-size:0.85rem; font-weight:600; opacity:0.85;">{item['name']}</span>
             <span style="font-size:0.72rem; font-weight:700; color:{tier_color}; background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:999px;">{tier_name}</span>
@@ -512,7 +714,7 @@ def climate_bar_html(
         """
 
     return f"""
-    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px;">
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
             <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:600; opacity:0.9;">{icon_html}{title}</span>
             <span style="font-size:0.73rem; font-weight:700; color:{badge_color}; background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:999px;">{status_text}</span>
@@ -833,7 +1035,33 @@ def predict_water_tank(df: pd.DataFrame) -> dict:
         "ring_sub": f"~{rem_pct:.0f}%",
         "headline": headline,
         "subline": subline,
+        "tank_total_mist_h": tank_total_mist_h,
+        "cycle_start": cycle_start,
     }
+
+
+def water_tank_sparkline_series(
+    df: pd.DataFrame,
+    win_hours: int,
+    resample_rule: str,
+    tank_total_mist_h: float,
+    cycle_start: pd.Timestamp,
+) -> pd.Series:
+    """Compute estimated water tank % curve over the last win_hours."""
+    if df.empty or "msta" not in df.columns:
+        return pd.Series(dtype=float)
+    cur_df = df.loc[cycle_start:]
+    if cur_df.empty:
+        return pd.Series(dtype=float)
+    dt_h = cur_df.index.to_series().diff().dt.total_seconds().div(3600.0).clip(upper=0.25).fillna(0.0)
+    mist_mask = cur_df["msta"].astype(str).str.upper() == "HUMD"
+    cum_used = (dt_h * mist_mask).cumsum()
+    pct_s = ((tank_total_mist_h - cum_used) / max(tank_total_mist_h, 1.0) * 100.0).clip(lower=0.0, upper=100.0)
+    win_cut = df.index[-1] - pd.Timedelta(hours=win_hours)
+    pct_win = pct_s[pct_s.index > win_cut]
+    if pct_win.empty:
+        return pd.Series(dtype=float)
+    return pct_win.resample(resample_rule).last().dropna()
 
 def build_quick_summary(df: pd.DataFrame) -> dict:
     """Compute 24h metrics, deltas vs previous 24h, extremes, duty cycle, and compact AI payload."""
@@ -1409,7 +1637,7 @@ def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFram
         is_ongoing = end_ts == s.index[-1]
         dur_min = int(round((end_ts - start_ts).total_seconds() / 60)) + 1
         recovery_min = max(1, int(round((end_ts - peak_ts).total_seconds() / 60)))
-        cleanup_display: int | str = "Ongoing" if is_ongoing else recovery_min
+        cleanup_val: int | None = None if is_ongoing else recovery_min
         decay_rate = None if is_ongoing else round((peak_val - end_val) / recovery_min, 2)
         nearest_idx = int(np.abs(view.index - peak_ts).argmin())
         fan_mode = fmt_raw(view.iloc[nearest_idx].get("fnsp")) if len(view) > 0 else "—"
@@ -1421,7 +1649,7 @@ def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFram
                 "Peak value": round(peak_val, 3 if col == "hcho_app" else 1),
                 "Cleared at": "Ongoing" if is_ongoing else end_ts.strftime("%d %b %H:%M"),
                 "Duration (min)": dur_min,
-                "Cleanup from peak (min)": cleanup_display,
+                "Cleanup from peak (min)": cleanup_val,
                 "Decay rate (/min)": decay_rate,
                 "Fan at peak": fan_mode,
             }
@@ -1448,7 +1676,7 @@ def dashboard():
     temp_comfort = st.session_state["temp_comfort"]
     dew_comfort = st.session_state["dew_comfort"]
 
-    tab_overview, tab_charts = st.tabs(["Overview", "Charts & Deep Dive"])
+    tab_overview, tab_charts, tab_monthly = st.tabs(["Overview", "Charts & Deep Dive", "Monthly Report"])
 
     # ==========================================================================
     # TAB 1: OVERVIEW (RIGHT NOW + CURRENT STATE + 24H QUICK SUMMARY)
@@ -1490,7 +1718,7 @@ def dashboard():
         else:
             dom_val_str = f"{top_p['val']:.0f} µg/m³"
 
-        hdr_l, hdr_mid, hdr_r = st.columns([1.4, 1.3, 1.5], vertical_alignment="center")
+        hdr_l, hdr_r = st.columns([2.2, 1.8], vertical_alignment="center")
         with hdr_l:
             render_html(
                 f"""
@@ -1501,26 +1729,28 @@ def dashboard():
                 </div>
                 """
             )
-        with hdr_mid:
-            win_choice = (
-                st.segmented_control(
-                    "Sparkline window",
-                    options=["3h", "6h", "12h", "24h"],
-                    default="6h",
-                    selection_mode="single",
-                    label_visibility="collapsed",
-                    key="right_now_span",
-                )
-                or "6h"
-            )
         with hdr_r:
-            render_html(
-                f"""
-                <div style="text-align:right; font-size:0.82rem; opacity:0.65;">
-                    Last reading: {last_ts_str} ({age_text})
-                </div>
-                """
-            )
+            hr_txt, hr_gear = st.columns([3.2, 0.8], vertical_alignment="center")
+            with hr_txt:
+                render_html(
+                    f"""
+                    <div style="text-align:right; font-size:0.82rem; opacity:0.65;">
+                        Last reading: {last_ts_str} ({age_text})
+                    </div>
+                    """
+                )
+            with hr_gear:
+                with st.popover(":material/settings:", help="Sparkline time window"):
+                    win_choice = (
+                        st.segmented_control(
+                            "Sparkline window",
+                            options=["3h", "6h", "12h", "24h"],
+                            default="6h",
+                            selection_mode="single",
+                            key="right_now_span",
+                        )
+                        or "6h"
+                    )
 
         if age_min > 15:
             st.warning(f"Latest reading is {age_text}. Check Termux logger or Syncthing.")
@@ -1611,7 +1841,7 @@ def dashboard():
 
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
-        c_temp, c_hum = st.columns(2)
+        c_temp, c_hum, c_out = st.columns(3)
         with c_temp:
             if pd.notna(last.get("temp_c")):
                 t_now = float(last["temp_c"])
@@ -1619,14 +1849,6 @@ def dashboard():
                 t_status = "Optimal" if (t_lo <= t_now <= t_hi) else ("Cool" if t_now < t_lo else "Warm")
                 t_win = win_df["temp_c"].resample(resample_rule).mean().dropna()
                 t_lbl = f"{win_choice}: {t_win.min():.1f}–{t_win.max():.1f}°C" if not t_win.empty else ""
-                t_spark = sparkline_svg(
-                    t_win,
-                    color="#38BDF8",
-                    height=42,
-                    min_span=min_spans["temp_c"],
-                    band_range=(t_lo, t_hi),
-                    uid="temp_c",
-                )
                 render_html(
                     climate_bar_html(
                         title="Temperature",
@@ -1637,9 +1859,9 @@ def dashboard():
                         opt_low=t_lo,
                         opt_high=t_hi,
                         status_text=t_status,
-                        subtitle=f"Comfort target {t_lo:.1f}–{t_hi:.1f} °C",
+                        subtitle=f"Target {t_lo:.1f}–{t_hi:.1f} °C",
                         icon_name="thermometer",
-                        spark_html=t_spark,
+                        spark_html="",
                         range_label=t_lbl,
                     )
                 )
@@ -1657,18 +1879,10 @@ def dashboard():
                     if haut_on
                     else pd.to_numeric(last.get("humt"), errors="coerce")
                 )
-                target_label = f" · Purifier target: {target_num:.0f}%" if pd.notna(target_num) else ""
+                target_label = f" · Target: {target_num:.0f}%" if pd.notna(target_num) else ""
 
                 h_win = win_df["humidity_pct"].resample(resample_rule).mean().dropna()
                 h_lbl = f"{win_choice}: {h_win.min():.0f}–{h_win.max():.0f}%" if not h_win.empty else ""
-                h_spark = sparkline_svg(
-                    h_win,
-                    color="#2DD4BF",
-                    height=42,
-                    min_span=min_spans["humidity_pct"],
-                    band_range=(float(h_lo), float(h_hi)),
-                    uid="humidity_pct",
-                )
                 render_html(
                     climate_bar_html(
                         title="Relative Humidity",
@@ -1679,57 +1893,69 @@ def dashboard():
                         opt_low=float(h_lo),
                         opt_high=float(h_hi),
                         status_text=h_status,
-                        subtitle=f"Ideal ~{h_mid:.0f}% at {t_now:.1f} °C{target_label}",
+                        subtitle=f"Ideal ~{h_mid:.0f}%{target_label}",
                         target_val=float(target_num) if pd.notna(target_num) else None,
                         icon_name="droplet",
-                        spark_html=h_spark,
+                        spark_html="",
                         range_label=h_lbl,
                     )
                 )
 
-        # --- OUTDOOR VS INDOOR ("ZA OKNEM") ---
-        outdoor = fetch_outdoor_warsaw()
-        in_pm25 = float(last.get("pm25_app")) if pd.notna(last.get("pm25_app")) else None
-        vent = evaluate_ventilation(in_pm25, outdoor, dew_comfort)
-        if outdoor and outdoor.get("pm25") is not None:
-            out_pm25_s = f"{outdoor['pm25']:.0f} µg/m³"
-            out_pm10_s = f"{outdoor['pm10']:.0f} µg/m³" if outdoor.get("pm10") is not None else "—"
-            out_t_s = f"{outdoor['temp_c']:.1f}°C" if outdoor.get("temp_c") is not None else "—"
-            out_h_s = f"{outdoor['humidity_pct']:.0f}%" if outdoor.get("humidity_pct") is not None else "—"
-            delta_s = (
-                f"ΔPM2.5 {vent['pm25_delta']:+.0f} µg/m³"
-                if vent["pm25_delta"] is not None
-                else ""
-            )
-            render_html(
-                f"""
-                <div style="margin-top:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:4px solid {vent['color']}; border-radius:12px; padding:12px 16px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
-                    <div>
-                        <div style="font-size:0.78rem; font-weight:600; opacity:0.72; margin-bottom:2px;">
-                            OUTDOOR (WARSAW · OPEN-METEO)
+        with c_out:
+            outdoor = fetch_outdoor_warsaw()
+            in_pm25 = float(last.get("pm25_app")) if pd.notna(last.get("pm25_app")) else None
+            vent = evaluate_ventilation(in_pm25, outdoor, dew_comfort)
+            if outdoor and outdoor.get("pm25") is not None:
+                out_pm25_s = f"{outdoor['pm25']:.0f}"
+                out_pm10_s = f"{outdoor['pm10']:.0f}" if outdoor.get("pm10") is not None else "—"
+                out_t_s = f"{outdoor['temp_c']:.1f}°C" if outdoor.get("temp_c") is not None else "—"
+                out_h_s = f"{outdoor['humidity_pct']:.0f}%" if outdoor.get("humidity_pct") is not None else "—"
+                delta_s = (
+                    f"ΔPM2.5 {vent['pm25_delta']:+.0f} µg/m³"
+                    if vent["pm25_delta"] is not None
+                    else "Open-Meteo"
+                )
+                out_bg = vent["color"]
+                out_text = "#FFFFFF" if out_bg == "#EF4444" else "#0B1220"
+                render_html(
+                    f"""
+                    <div style="background:{out_bg}; color:{out_text}; border:1px solid rgba(255,255,255,0.18); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between; box-shadow:0 4px 14px {out_bg}44;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                            <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:700; opacity:0.9;">
+                                {svg("outdoor", 16)}Outdoor (Warsaw)
+                            </span>
+                            <span style="font-size:0.73rem; font-weight:800; color:{out_text}; background:rgba(0,0,0,0.15); padding:2px 8px; border-radius:999px;">
+                                {vent['label']}
+                            </span>
                         </div>
-                        <div style="font-size:0.95rem; font-weight:600;">
-                            PM2.5: <b>{out_pm25_s}</b> · PM10: <b>{out_pm10_s}</b> · {out_t_s} / {out_h_s}
-                            <span style="opacity:0.65; font-weight:400; margin-left:6px;">{delta_s}</span>
+                        <div style="display:flex; align-items:baseline; gap:10px; margin-bottom:8px;">
+                            <span style="font-size:1.6rem; font-weight:800;">{out_pm25_s} µg/m³</span>
+                            <span style="font-size:0.8rem; font-weight:600; opacity:0.82;">PM10 {out_pm10_s} · {out_t_s} / {out_h_s}</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; font-size:0.72rem; font-weight:600; opacity:0.8;">
+                            <span>{vent['reason']}</span>
+                            <span>{delta_s}</span>
                         </div>
                     </div>
-                    <div style="text-align:right;">
-                        <span style="display:inline-block; background:{vent['color']}22; color:{vent['color']}; border:1px solid {vent['color']}66; padding:3px 10px; border-radius:999px; font-size:0.8rem; font-weight:700;">
-                            {vent['label']}
-                        </span>
-                        <div style="font-size:0.72rem; opacity:0.65; margin-top:4px;">{vent['reason']}</div>
+                    """
+                )
+            else:
+                render_html(
+                    f"""
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:600; opacity:0.9;">
+                                {svg("outdoor", 16)}Outdoor (Warsaw)
+                            </span>
+                            <span style="font-size:0.73rem; font-weight:700; color:#94A3B8; background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:999px;">
+                                Offline
+                            </span>
+                        </div>
+                        <div style="font-size:1.15rem; font-weight:700; opacity:0.6;">Unavailable</div>
+                        <div style="font-size:0.70rem; opacity:0.5;">Open-Meteo unreachable or timed out</div>
                     </div>
-                </div>
-                """
-            )
-        else:
-            render_html(
-                """
-                <div style="margin-top:10px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:12px; padding:10px 14px; font-size:0.8rem; opacity:0.6;">
-                    Outdoor (Warsaw · Open-Meteo): unavailable (offline or timed out)
-                </div>
-                """
-            )
+                    """
+                )
 
         st.divider()
 
@@ -1794,18 +2020,39 @@ def dashboard():
 
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
-        m_col1, m_col2, m_col3 = st.columns([2.0, 1.5, 1.6])
+        m_col1, m_col2, m_col3 = st.columns([2.1, 2.1, 1.3])
         with m_col1:
             flt = predict_filter_life(df)
             if flt["valid"]:
                 pct = flt["pct"]
                 bar_col = "#EF4444" if pct <= 15 else ("#F59E0B" if pct <= 30 else "#22C55E")
                 ring = circular_gauge_html(pct, f"{pct:.0f}%", "left", bar_col)
+                flt_90d = (
+                    pd.to_numeric(df["hflr"], errors="coerce")
+                    .dropna()
+                    .loc[df.index[-1] - pd.Timedelta(days=90):]
+                    .resample("1D")
+                    .last()
+                    .dropna()
+                    if "hflr" in df.columns
+                    else pd.Series(dtype=float)
+                )
+                flt_spark = sparkline_svg(flt_90d, color=bar_col, height=54, min_span=2.0, uid="filter_90d")
+                flt_chart_col = (
+                    f"""
+                    <div style="flex:1.05; min-width:140px; text-align:right;">
+                        <div style="font-size:0.68rem; opacity:0.55; margin-bottom:3px;">90d ({flt_90d.iloc[0]:.0f}→{flt_90d.iloc[-1]:.0f}%)</div>
+                        {flt_spark}
+                    </div>
+                    """
+                    if len(flt_90d) >= 2
+                    else ""
+                )
                 render_html(
                     f"""
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; min-height:108px;">
                         {ring}
-                        <div style="flex:1; min-width:0;">
+                        <div style="flex:1.2; min-width:0;">
                             <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
                                 {svg("filter", 15)} <span>HEPA + Carbon + De-NOx Filter</span>
                             </div>
@@ -1817,11 +2064,57 @@ def dashboard():
                                 {flt['runtime_note']} · {flt['mode'].split('(')[0].strip()}
                             </div>
                         </div>
+                        {flt_chart_col}
                     </div>
                     """
                 )
 
         with m_col2:
+            wt = predict_water_tank(df)
+            wt_ring = circular_gauge_html(wt["pct"], wt["ring_main"], wt["ring_sub"], wt["color"])
+            wt_series = (
+                water_tank_sparkline_series(
+                    df,
+                    win_hours,
+                    resample_rule,
+                    wt["tank_total_mist_h"],
+                    wt["cycle_start"],
+                )
+                if "tank_total_mist_h" in wt and "cycle_start" in wt
+                else pd.Series(dtype=float)
+            )
+            wt_spark = sparkline_svg(wt_series, color=wt["color"], height=54, min_span=5.0, uid="water_tank")
+            wt_chart_col = (
+                f"""
+                <div style="flex:1.05; min-width:140px; text-align:right;">
+                    <div style="font-size:0.68rem; opacity:0.55; margin-bottom:3px;">{win_choice} tank level</div>
+                    {wt_spark}
+                </div>
+                """
+                if len(wt_series) >= 2
+                else ""
+            )
+            render_html(
+                f"""
+                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; min-height:108px;">
+                    {wt_ring}
+                    <div style="flex:1.2; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
+                            {svg("tank", 15)} <span>Water Tank</span>
+                        </div>
+                        <div style="font-size:1.05rem; font-weight:700; line-height:1.3;">
+                            {wt['headline']}
+                        </div>
+                        <div style="font-size:0.72rem; opacity:0.58; margin-top:4px;">
+                            {wt['subline']}
+                        </div>
+                    </div>
+                    {wt_chart_col}
+                </div>
+                """
+            )
+
+        with m_col3:
             dc = predict_deep_clean(df)
             if dc["valid"]:
                 dc_ring = circular_gauge_html(dc["pct"], f"{dc['current_h']:.0f}h", f"{dc['pct']:.0f}%", dc["color"])
@@ -1855,28 +2148,6 @@ def dashboard():
                     </div>
                     """
                 )
-
-        with m_col3:
-            wt = predict_water_tank(df)
-            wt_ring = circular_gauge_html(wt["pct"], wt["ring_main"], wt["ring_sub"], wt["color"])
-            render_html(
-                f"""
-                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
-                    {wt_ring}
-                    <div style="flex:1; min-width:0;">
-                        <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
-                            {svg("tank", 15)} <span>Water Tank</span>
-                        </div>
-                        <div style="font-size:1.05rem; font-weight:700; line-height:1.3;">
-                            {wt['headline']}
-                        </div>
-                        <div style="font-size:0.72rem; opacity:0.58; margin-top:4px;">
-                            {wt['subline']}
-                        </div>
-                    </div>
-                </div>
-                """
-            )
 
         st.divider()
 
@@ -2233,6 +2504,201 @@ def dashboard():
 
         with st.expander(f":material/table_rows: Raw data (latest 50 of {len(view):,} readings in range)"):
             st.dataframe(view.tail(50).iloc[::-1], use_container_width=True)
+
+    # ==========================================================================
+    # TAB 3: MONTHLY REPORT
+    # ==========================================================================
+    with tab_monthly:
+        avail_periods = sorted(
+            df.index.tz_localize(None).to_period("M").unique(),
+            reverse=True,
+        )
+        month_labels = {p: p.strftime("%b %Y") for p in avail_periods}
+        period_options = ["Last 30 Days"] + [month_labels[p] for p in avail_periods]
+
+        p_col1, p_col2 = st.columns([1.6, 2.4], vertical_alignment="center")
+        with p_col1:
+            selected_period = st.selectbox(
+                "Report period",
+                options=period_options,
+                index=0,
+                key="monthly_period_select",
+            )
+
+        if selected_period == "Last 30 Days":
+            end_ts = df.index[-1]
+            start_ts = end_ts - pd.Timedelta(days=30)
+            prev_end = start_ts
+            prev_start = prev_end - pd.Timedelta(days=30)
+            cur_df = df[(df.index > start_ts) & (df.index <= end_ts)]
+            prev_df = df[(df.index > prev_start) & (df.index <= prev_end)]
+            period_caption = f"Rolling 30 days ({cur_df.index[0].strftime('%d %b')} – {cur_df.index[-1].strftime('%d %b %Y')})"
+        else:
+            chosen_p = next(p for p, lbl in month_labels.items() if lbl == selected_period)
+            start_ts = pd.Timestamp(chosen_p.start_time, tz=TIMEZONE)
+            end_ts = pd.Timestamp(chosen_p.end_time, tz=TIMEZONE)
+            prev_p = chosen_p - 1
+            prev_start = pd.Timestamp(prev_p.start_time, tz=TIMEZONE)
+            prev_end = pd.Timestamp(prev_p.end_time, tz=TIMEZONE)
+            cur_df = df[(df.index >= start_ts) & (df.index <= end_ts)]
+            prev_df = df[(df.index >= prev_start) & (df.index <= prev_end)]
+            period_caption = f"{selected_period} ({len(cur_df):,} readings)"
+
+        with p_col2:
+            st.caption(f"{period_caption} · {len(cur_df):,} samples")
+
+        if cur_df.empty:
+            st.warning("No readings found for the selected period.")
+            st.stop()
+
+        # --- 1. COMPACT STRIP (FIRST THING USER READS) ---
+        strip = compute_period_strip(cur_df, prev_df)
+        s_cols = st.columns(5)
+
+        good_delta_str = (
+            f"{strip['good_delta']:+.1f}% vs prior"
+            if strip["good_delta"] is not None
+            else "No prior baseline"
+        )
+        pm_delta_str = (
+            f"{strip['pm25_delta']:+.1f} µg/m³ vs prior"
+            if strip["pm25_delta"] is not None
+            else "No prior baseline"
+        )
+        voc_delta_str = (
+            f"{strip['voc_delta']:+.1f} idx vs prior"
+            if strip["voc_delta"] is not None
+            else "No prior baseline"
+        )
+        runtime_main = f"{strip['active_h']:.0f} h" if strip["active_h"] is not None else "—"
+        runtime_sub = f"Mist active: {strip['mist_h']:.1f} h" if strip["mist_h"] is not None else "Mist not logged"
+        water_main = f"~{strip['water_l']:.1f} L" if strip["water_l"] is not None else "—"
+        water_sub = (
+            f"{strip['refills']} tank refill(s)"
+            if strip["refills"] is not None
+            else "Refills not logged"
+        )
+
+        strip_cards = [
+            ("Good AQI", f"{strip['good_pct']:.1f}%" if strip["good_pct"] is not None else "—", good_delta_str),
+            ("Mean PM2.5", f"{strip['pm25_avg']:.1f} µg/m³" if strip["pm25_avg"] is not None else "—", pm_delta_str),
+            ("Mean VOC", f"{strip['voc_avg']:.1f} idx" if strip["voc_avg"] is not None else "—", voc_delta_str),
+            ("Purifier runtime", runtime_main, runtime_sub),
+            ("Est. water used", water_main, water_sub),
+        ]
+
+        for col_box, (k_title, k_val, k_sub) in zip(s_cols, strip_cards):
+            with col_box:
+                render_html(
+                    f"""
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px;">
+                        <div style="font-size:0.78rem; opacity:0.68; margin-bottom:3px;">{k_title}</div>
+                        <div style="font-size:1.25rem; font-weight:700; line-height:1.25;">{k_val}</div>
+                        <div style="font-size:0.72rem; opacity:0.55; margin-top:4px;">{k_sub}</div>
+                    </div>
+                    """
+                )
+
+        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+
+        # --- 2. CALENDAR HEATMAP + ROUTINE PATTERN HEATMAP ---
+        hm_l, hm_r = st.columns([1.05, 1.25])
+        with hm_l:
+            st.subheader(":material/calendar_month: Daily PM2.5 calendar")
+            st.plotly_chart(build_calendar_heatmap(cur_df), use_container_width=True)
+
+        with hm_r:
+            rh_hdr1, rh_hdr2 = st.columns([1.5, 1.0], vertical_alignment="center")
+            rh_hdr1.subheader(":material/schedule: Routine by hour & weekday")
+            routine_metric = rh_hdr2.selectbox(
+                "Routine metric",
+                options=["pm25_app", "voc_app", "humidity_pct", "temp_c"],
+                format_func=lambda c: SHORT_NAMES.get(c, METRICS.get(c, c)),
+                label_visibility="collapsed",
+                key="monthly_routine_metric",
+            )
+            st.plotly_chart(build_routine_heatmap(cur_df, routine_metric), use_container_width=True)
+
+        # --- 3. INDOOR VS OUTDOOR MONTHLY SMOG OVERLAY ---
+        st.subheader(":material/air: Indoor vs. Outdoor PM2.5 (Warsaw)")
+        in_daily = cur_df["pm25_app"].resample("1D").mean().dropna() if "pm25_app" in cur_df.columns else pd.Series(dtype=float)
+        if not in_daily.empty:
+            s_d = in_daily.index.min().strftime("%Y-%m-%d")
+            e_d = in_daily.index.max().strftime("%Y-%m-%d")
+            out_daily = fetch_outdoor_daily_pm25(s_d, e_d)
+
+            io_fig = go.Figure()
+            io_fig.add_trace(
+                go.Scatter(
+                    x=in_daily.index.tz_localize(None),
+                    y=in_daily.values,
+                    mode="lines+markers",
+                    name="Indoor PM2.5 (Dyson)",
+                    line=dict(color="#22C55E", width=2.5),
+                )
+            )
+            if not out_daily.empty:
+                io_fig.add_trace(
+                    go.Scatter(
+                        x=out_daily.index,
+                        y=out_daily.values,
+                        mode="lines+markers",
+                        name="Outdoor PM2.5 (Open-Meteo)",
+                        line=dict(color="#F97316", width=2, dash="dot"),
+                    )
+                )
+            else:
+                st.caption("Outdoor historical PM2.5 unavailable (offline or timed out); showing indoor daily mean only.")
+
+            io_fig.update_layout(
+                height=260,
+                margin=dict(l=10, r=10, t=10, b=10),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+                yaxis_title="PM2.5 (µg/m³)",
+            )
+            st.plotly_chart(io_fig, use_container_width=True)
+
+        # --- 4. TOP POLLUTION EPISODES + RECOVERY LEADERBOARD ---
+        st.subheader(":material/bolt: Top pollution episodes & recovery")
+        ep_frames = []
+        for ep_col, ep_thr in [("pm25_app", 15.0), ("voc_app", 4.0), ("pm10_app", 45.0)]:
+            if ep_col in cur_df.columns and cur_df[ep_col].notna().any():
+                ep_df = detect_spikes(cur_df, ep_col, threshold=ep_thr)
+                if not ep_df.empty:
+                    ep_df.insert(0, "Pollutant", SHORT_NAMES[ep_col])
+                    ep_frames.append(ep_df)
+
+        if ep_frames:
+            all_eps = pd.concat(ep_frames, ignore_index=True)
+            all_eps = all_eps.sort_values("Peak value", ascending=False).head(10)
+            st.dataframe(all_eps, hide_index=True, use_container_width=True)
+        else:
+            st.success("No pollution spikes above threshold in this period.")
+
+        # --- 5. CLEAN EXPORT ---
+        ex_c1, ex_c2 = st.columns([1.0, 2.5], vertical_alignment="top")
+        with ex_c1:
+            safe_slug = selected_period.lower().replace(" ", "_")
+            st.download_button(
+                "Download Period CSV",
+                data=cur_df.to_csv().encode("utf-8"),
+                file_name=f"dyson_{safe_slug}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key="monthly_csv_dl",
+            )
+        with ex_c2:
+            md_lines = [
+                f"# Dyson PH2 Report — {selected_period}",
+                f"- Readings: {len(cur_df):,}",
+                f"- Good AQI: {strip['good_pct']}%" if strip["good_pct"] is not None else "- Good AQI: —",
+                f"- Mean PM2.5: {strip['pm25_avg']} µg/m³" if strip["pm25_avg"] is not None else "- Mean PM2.5: —",
+                f"- Mean VOC: {strip['voc_avg']} idx" if strip["voc_avg"] is not None else "- Mean VOC: —",
+                f"- Purifier runtime: {runtime_main} ({runtime_sub})",
+                f"- Est. water used: {water_main} ({water_sub})",
+            ]
+            with st.expander("Markdown summary"):
+                st.code("\n".join(md_lines), language="markdown")
 
 
 dashboard()
