@@ -1732,6 +1732,1127 @@ def add_strict_reference(fig, row: int, col: int, rule: tuple, series: pd.Series
     fig.update_yaxes(range=[lower, high + pad], row=row, col=col)
 
 
+POLLUTANT_COLORS = {
+    "pm25_app": "#38BDF8",
+    "pm10_app": "#818CF8",
+    "voc_app": "#F59E0B",
+    "nox_app": "#F43F5E",
+    "hcho_app": "#10B981",
+}
+
+
+def _format_duration_minutes(total_min: float) -> str:
+    mins = max(int(round(total_min)), 0)
+    if mins < 60:
+        return f"{mins}m"
+    hours, rem_m = divmod(mins, 60)
+    if hours < 48:
+        return f"{hours}h {rem_m:02d}m"
+    days, rem_h = divmod(hours, 24)
+    return f"{days}d {rem_h}h"
+
+
+def _merge_flag_intervals(
+    flag: pd.Series,
+    min_len: int = 2,
+    gap_tolerance_min: int = 8,
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Group boolean 1-minute series into (start_ts, end_ts) intervals, merging short gaps."""
+    s = flag.fillna(False).astype(bool)
+    if not s.any():
+        return []
+
+    raw_intervals: list[list[pd.Timestamp]] = []
+    groups = (s != s.shift()).cumsum()
+    for _, seg in s.groupby(groups):
+        if seg.iloc[0]:
+            raw_intervals.append([seg.index[0], seg.index[-1]])
+
+    if not raw_intervals:
+        return []
+
+    merged = [raw_intervals[0]]
+    for st_ts, en_ts in raw_intervals[1:]:
+        prev_end = merged[-1][1]
+        if (st_ts - prev_end).total_seconds() <= gap_tolerance_min * 60:
+            merged[-1][1] = en_ts
+        else:
+            merged.append([st_ts, en_ts])
+
+    result = []
+    for st_ts, en_ts in merged:
+        dur = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+        if dur >= min_len:
+            result.append((st_ts, en_ts))
+    return result
+
+
+def render_air_quality_breakdown(view: pd.DataFrame):
+    """Render 5 pollutant donut cards (Good/Moderate/Bad+) + equal-height Dominant Pollution section."""
+    st.subheader(":material/analytics: Air quality breakdown (MyDyson scales)")
+
+    cols = st.columns(len(CORE_POLLUTANTS))
+    for box, col in zip(cols, CORE_POLLUTANTS):
+        with box:
+            s = view[col].dropna() if col in view.columns else pd.Series(dtype=float)
+            if s.empty:
+                with st.container(border=True):
+                    render_html(
+                        f"""
+                        <div style="padding:4px 0 10px 0;">
+                            <div style="font-size:0.88rem; font-weight:700;">{SHORT_NAMES[col]}</div>
+                            <div style="font-size:0.8rem; opacity:0.55; margin-top:12px;">No data in range</div>
+                        </div>
+                        """
+                    )
+                continue
+
+            tiers = classify_series(s, col)
+            good_pct = float((tiers == 0).mean() * 100.0)
+            mod_pct = float((tiers == 1).mean() * 100.0)
+            bad_pct = float((tiers >= 2).mean() * 100.0)
+
+            dec = 3 if col == "hcho_app" else 1
+            avg_val = float(s.mean())
+            max_val = float(s.max())
+            max_at = s.idxmax().strftime("%d %b %H:%M")
+
+            pie_fig = go.Figure(
+                data=[
+                    go.Pie(
+                        labels=["Good", "Moderate", "Bad+"],
+                        values=[good_pct, mod_pct, bad_pct],
+                        hole=0.62,
+                        sort=False,
+                        direction="clockwise",
+                        marker=dict(
+                            colors=["#22C55E", "#EAB308", "#EF4444"],
+                            line=dict(color="#0B1220", width=2),
+                        ),
+                        textinfo="none",
+                        hovertemplate="<b>%{label}</b>: %{value:.1f}%<extra></extra>",
+                    )
+                ]
+            )
+            pie_fig.update_layout(
+                height=162,
+                margin=dict(l=6, r=6, t=4, b=4),
+                showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                annotations=[
+                    dict(
+                        text=f"<b>{good_pct:.1f}%</b><br><span style='font-size:10px;color:#94A3B8'>Good</span>",
+                        x=0.5,
+                        y=0.5,
+                        font=dict(size=14, color="#F8FAFC"),
+                        showarrow=False,
+                    )
+                ],
+            )
+
+            with st.container(border=True):
+                render_html(
+                    f"""
+                    <div style="display:flex; justify-content:space-between; align-items:center; padding-top:2px;">
+                        <span style="font-size:0.92rem; font-weight:700;">{SHORT_NAMES[col]}</span>
+                        <span style="font-size:0.70rem; opacity:0.6; background:rgba(255,255,255,0.06); padding:2px 7px; border-radius:999px;">{UNITS[col]}</span>
+                    </div>
+                    """
+                )
+                st.plotly_chart(
+                    pie_fig,
+                    use_container_width=True,
+                    config={"displayModeBar": False},
+                    key=f"aq_pie_{col}",
+                )
+                render_html(
+                    f"""
+                    <div style="padding-bottom:10px;">
+                        <div style="display:flex; justify-content:space-between; font-size:0.70rem; margin-bottom:8px; padding-bottom:7px; border-bottom:1px solid rgba(255,255,255,0.08);">
+                            <span style="color:#4ADE80; font-weight:600;">Good {good_pct:.1f}%</span>
+                            <span style="color:#FACC15; font-weight:600;">Mod {mod_pct:.1f}%</span>
+                            <span style="color:#F87171; font-weight:600;">Bad {bad_pct:.1f}%</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px 8px; font-size:0.76rem;">
+                            <span style="opacity:0.62;">Avg</span>
+                            <span style="text-align:right; font-weight:700;">{avg_val:.{dec}f} {UNITS[col]}</span>
+                            <span style="opacity:0.62;">Max</span>
+                            <span style="text-align:right; font-weight:700;">{max_val:.{dec}f} {UNITS[col]}</span>
+                            <span style="opacity:0.62;">Max at</span>
+                            <span style="text-align:right; font-weight:600; opacity:0.88;">{max_at}</span>
+                        </div>
+                    </div>
+                    """
+                )
+
+    # --- DOMINANT POLLUTION SECTION ---
+    st.subheader(":material/pie_chart: Dominant pollution")
+    valid_core = view[CORE_POLLUTANTS].dropna(how="all")
+    if valid_core.empty:
+        st.info("No pollutant readings available in the selected range.")
+        return
+
+    scores_df = pd.DataFrame(index=valid_core.index)
+    for col in CORE_POLLUTANTS:
+        scores_df[col] = valid_core[col].apply(lambda v: severity_score(v, col)[1])
+
+    dom_col = scores_df.idxmax(axis=1).dropna()
+    dt_min = (
+        valid_core.index.to_series()
+        .diff()
+        .dt.total_seconds()
+        .div(60.0)
+        .clip(lower=0.0, upper=15.0)
+        .fillna(1.0)
+    )
+
+    dom_stats = []
+    total_time_min = max(float(dt_min.sum()), 1.0)
+    for col in CORE_POLLUTANTS:
+        mask = dom_col == col
+        mins = float(dt_min[mask].sum())
+        share = (mins / total_time_min) * 100.0
+        dom_stats.append(
+            {
+                "col": col,
+                "name": SHORT_NAMES[col],
+                "share": share,
+                "mins": mins,
+                "color": POLLUTANT_COLORS[col],
+            }
+        )
+
+    dom_stats.sort(key=lambda x: x["share"], reverse=True)
+    leader = dom_stats[0]
+
+    dom_fig = go.Figure(
+        data=[
+            go.Pie(
+                labels=[d["name"] for d in dom_stats],
+                values=[d["share"] for d in dom_stats],
+                customdata=[_format_duration_minutes(d["mins"]) for d in dom_stats],
+                hole=0.58,
+                sort=False,
+                marker=dict(
+                    colors=[d["color"] for d in dom_stats],
+                    line=dict(color="#0B1220", width=2),
+                ),
+                textinfo="percent",
+                textposition="inside",
+                insidetextorientation="horizontal",
+                hovertemplate="<b>%{label}</b><br>Share: %{value:.1f}%<br>Time: %{customdata}<extra></extra>",
+            )
+        ]
+    )
+    dom_fig.update_layout(
+        height=272,
+        margin=dict(l=10, r=10, t=8, b=8),
+        showlegend=False,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        annotations=[
+            dict(
+                text=f"<b>{leader['name']}</b><br><span style='font-size:12px;color:#94A3B8'>{leader['share']:.1f}% primary</span>",
+                x=0.5,
+                y=0.5,
+                font=dict(size=15, color="#F8FAFC"),
+                showarrow=False,
+            )
+        ],
+    )
+
+    d_left, d_right = st.columns([1.05, 1.35], vertical_alignment="center")
+    with d_left:
+        with st.container(border=True, height=320):
+            st.plotly_chart(
+                dom_fig,
+                use_container_width=True,
+                config={"displayModeBar": False},
+                key="dominant_pollution_pie",
+            )
+
+    with d_right:
+        with st.container(border=True, height=320):
+            st.caption(
+                "Share of time each sensor recorded the highest normalized Dyson AQI severity score."
+            )
+            for idx_d, d in enumerate(dom_stats):
+                bar_w = min(max(d["share"], 0.0), 100.0)
+                dur_txt = _format_duration_minutes(d["mins"])
+                mb = "0px" if idx_d == len(dom_stats) - 1 else "12px"
+                render_html(
+                    f"""
+                    <div style="margin-bottom:{mb};">
+                        <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; margin-bottom:5px;">
+                            <span style="display:inline-flex; align-items:center; gap:8px; font-weight:700;">
+                                <span style="width:10px; height:10px; border-radius:50%; background:{d['color']}; display:inline-block;"></span>
+                                {d['name']}
+                            </span>
+                            <span style="font-weight:700;">
+                                {d['share']:.1f}% <span style="font-weight:400; opacity:0.6;">({dur_txt})</span>
+                            </span>
+                        </div>
+                        <div style="height:7px; border-radius:999px; background:rgba(148,163,184,0.16); overflow:hidden;">
+                            <div style="width:{bar_w:.1f}%; height:100%; border-radius:999px; background:{d['color']};"></div>
+                        </div>
+                    </div>
+                    """
+                )
+
+
+def render_event_timeline(view: pd.DataFrame):
+    """Render clean multi-swimlane Event Timeline synchronized with the top calendar range."""
+    tl_h1, tl_h2 = st.columns([2.6, 1.0], vertical_alignment="center")
+    with tl_h1:
+        st.subheader(":material/timeline: Event timeline")
+    with tl_h2:
+        with st.popover(":material/tune: Spike thresholds", use_container_width=True):
+            t_pm25 = st.number_input("PM2.5 threshold (µg/m³)", min_value=1.0, value=15.0, step=1.0)
+            t_pm10 = st.number_input("PM10 threshold (µg/m³)", min_value=1.0, value=45.0, step=1.0)
+            t_voc = st.number_input("VOC threshold (index)", min_value=0.5, value=4.0, step=0.5)
+            t_nox = st.number_input("NO₂ threshold (index)", min_value=0.5, value=4.0, step=0.5)
+            t_hcho = st.number_input(
+                "HCHO threshold (mg/m³)", min_value=0.005, value=0.098, step=0.005, format="%.3f"
+            )
+
+    thresholds = {
+        "pm25_app": t_pm25,
+        "pm10_app": t_pm10,
+        "voc_app": t_voc,
+        "nox_app": t_nox,
+        "hcho_app": t_hcho,
+    }
+
+    all_events = detect_timeline_events(view, thresholds)
+
+    f_col1, f_col2 = st.columns([2.2, 1.8], vertical_alignment="center")
+    with f_col1:
+        active_cats = st.multiselect(
+            "Event layers",
+            options=["Pollution Spikes", "Home Activity", "Maintenance"],
+            default=["Pollution Spikes", "Home Activity", "Maintenance"],
+            label_visibility="collapsed",
+        )
+    with f_col2:
+        n_spikes = sum(1 for e in all_events if e["category"] == "Pollution Spikes")
+        n_home = sum(1 for e in all_events if e["category"] == "Home Activity")
+        n_maint = sum(1 for e in all_events if e["category"] == "Maintenance")
+        render_html(
+            f"""
+            <div style="text-align:right; font-size:0.78rem; opacity:0.72;">
+                Detected: <b>{n_spikes}</b> spikes · <b>{n_home}</b> home · <b>{n_maint}</b> maintenance
+            </div>
+            """
+        )
+
+    filtered = [e for e in all_events if e["category"] in active_cats]
+
+    # Build one dedicated Y-axis swimlane per present event type (ordered by category)
+    cat_order = {"Pollution Spikes": 0, "Home Activity": 1, "Maintenance": 2}
+    cat_legend_colors = {
+        "Pollution Spikes": "#38BDF8",
+        "Home Activity": "#06B6D4",
+        "Maintenance": "#22C55E",
+    }
+
+    type_counts: dict[str, int] = {}
+    type_meta: dict[str, dict] = {}
+    for ev in filtered:
+        t = ev["type"]
+        type_counts[t] = type_counts.get(t, 0) + 1
+        if t not in type_meta:
+            type_meta[t] = ev
+
+    sorted_types = sorted(
+        type_meta.keys(),
+        key=lambda t: (cat_order.get(type_meta[t]["category"], 9), -type_counts[t], t),
+    )
+    lane_label_for = {t: f"{t} ({type_counts[t]})" for t in sorted_types}
+
+    # Keep Maintenance visible as a clean empty lane if selected and 0 events occurred
+    lanes_bottom_to_top = [lane_label_for[t] for t in reversed(sorted_types)]
+    if "Maintenance" in active_cats and not any(
+        e["category"] == "Maintenance" for e in filtered
+    ):
+        lanes_bottom_to_top.insert(0, "Maintenance (0)")
+
+    if not lanes_bottom_to_top:
+        st.info("Select at least one event layer above.")
+        return
+
+    fig = go.Figure()
+
+    # 1. Duration bars along each event's own swimlane
+    for ev in filtered:
+        if ev["duration_min"] >= 2 and ev["end_ts"] > ev["start_ts"]:
+            y_lbl = lane_label_for[ev["type"]]
+            fig.add_trace(
+                go.Scatter(
+                    x=[ev["start_ts"], ev["end_ts"]],
+                    y=[y_lbl, y_lbl],
+                    mode="lines",
+                    line=dict(color=ev["color"], width=11),
+                    opacity=0.38,
+                    customdata=[ev["hover"], ev["hover"]],
+                    hovertemplate="%{customdata}<extra></extra>",
+                    showlegend=False,
+                )
+            )
+
+    # 2. Markers grouped into the 3 high-level categories for a clean, compact top legend
+    for cat in ("Pollution Spikes", "Home Activity", "Maintenance"):
+        cat_evs = [e for e in filtered if e["category"] == cat]
+        if not cat_evs:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=[e["focus_ts"] for e in cat_evs],
+                y=[lane_label_for[e["type"]] for e in cat_evs],
+                mode="markers",
+                name=cat,
+                legendgroup=cat,
+                marker=dict(
+                    color=[e["color"] for e in cat_evs],
+                    symbol=[e["symbol"] for e in cat_evs],
+                    size=11,
+                    line=dict(color="#0B1220", width=1.5),
+                ),
+                customdata=[e["hover"] for e in cat_evs],
+                hovertemplate="%{customdata}<extra></extra>",
+            )
+        )
+
+    # Anchor Maintenance placeholder lane if empty so Plotly renders the track
+    if "Maintenance (0)" in lanes_bottom_to_top:
+        fig.add_trace(
+            go.Scatter(
+                x=[view.index.min()],
+                y=["Maintenance (0)"],
+                mode="markers",
+                marker=dict(opacity=0, size=1),
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+
+    fig.update_yaxes(
+        categoryorder="array",
+        categoryarray=lanes_bottom_to_top,
+        gridcolor="rgba(148,163,184,0.12)",
+        zeroline=False,
+        tickfont=dict(size=12),
+    )
+    fig.update_xaxes(
+        range=[view.index.min(), view.index.max()],
+        gridcolor="rgba(148,163,184,0.10)",
+        showspikes=True,
+        spikemode="across",
+        spikesnap="cursor",
+        spikecolor="rgba(148,163,184,0.35)",
+        spikethickness=1,
+        spikedash="dot",
+    )
+    fig.update_layout(
+        height=max(250, 44 * len(lanes_bottom_to_top) + 75),
+        margin=dict(l=10, r=10, t=38, b=10),
+        hovermode="closest",
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            x=0,
+            font=dict(size=12),
+            itemsizing="constant",
+        ),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
+
+    if not filtered:
+        st.info("No events detected in the selected date range.")
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+    # 2. HOME ACTIVITIES (inferred from 1-min resampled multi-sensor signatures)
+    num_cols = [c for c in ("temp_c", "humidity_pct", "pm25_app", "pm10_app", "voc_app") if c in view.columns]
+    if num_cols:
+        m1 = view[num_cols].resample("1min").mean().interpolate(limit=3)
+
+        # 2a. Window opened / airing: rapid temp drop + RH or VOC drop (or steep temp drop)
+        if "temp_c" in m1.columns:
+            dt_15 = m1["temp_c"] - m1["temp_c"].shift(15)
+            drh_15 = (
+                (m1["humidity_pct"] - m1["humidity_pct"].shift(15))
+                if "humidity_pct" in m1.columns
+                else pd.Series(0.0, index=m1.index)
+            )
+            dvoc_15 = (
+                (m1["voc_app"] - m1["voc_app"].shift(15))
+                if "voc_app" in m1.columns
+                else pd.Series(0.0, index=m1.index)
+            )
+            win_flag = ((dt_15 <= -0.7) & ((drh_15 <= -3.5) | (dvoc_15 <= -0.5))) | (dt_15 <= -1.2)
+
+            for st_ts, en_ts in _merge_flag_intervals(win_flag, min_len=2, gap_tolerance_min=8):
+                look_start = st_ts - pd.Timedelta(minutes=15)
+                seg_t = m1["temp_c"].loc[look_start:en_ts].dropna()
+                t_drop = float(seg_t.min() - seg_t.iloc[0]) if len(seg_t) >= 2 else 0.0
+                rh_note = ""
+                if "humidity_pct" in m1.columns:
+                    seg_h = m1["humidity_pct"].loc[look_start:en_ts].dropna()
+                    if len(seg_h) >= 2:
+                        rh_note = f"<br>Humidity shift: {float(seg_h.min() - seg_h.iloc[0]):+.0f}%"
+                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                mid_ts = st_ts + (en_ts - st_ts) / 2
+                hover = (
+                    f"<b>Window Opened / Airing</b><br>"
+                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                    f"Temp drop: {t_drop:+.1f} °C{rh_note}"
+                )
+                events.append(
+                    {
+                        "category": "Home Activity",
+                        "type": "Window Opened",
+                        "start_ts": st_ts,
+                        "end_ts": en_ts,
+                        "focus_ts": mid_ts,
+                        "duration_min": dur_min,
+                        "color": "#06B6D4",
+                        "symbol": "triangle-down",
+                        "hover": hover,
+                    }
+                )
+
+        # 2b. Cleaning / vacuuming / dusting: coarse PM10 jump >> PM2.5
+        if "pm10_app" in m1.columns and "pm25_app" in m1.columns:
+            pm10_base = m1["pm10_app"].rolling("30min", min_periods=5).median().shift(3)
+            pm10_rise = m1["pm10_app"] - pm10_base
+            coarse_excess = m1["pm10_app"] - m1["pm25_app"]
+            clean_flag = (pm10_rise >= 15.0) & (
+                (coarse_excess >= 10.0) | (m1["pm10_app"] >= 1.6 * m1["pm25_app"].clip(lower=1.0))
+            )
+
+            for st_ts, en_ts in _merge_flag_intervals(clean_flag, min_len=2, gap_tolerance_min=8):
+                seg10 = m1["pm10_app"].loc[st_ts:en_ts].dropna()
+                seg25 = m1["pm25_app"].loc[st_ts:en_ts].dropna()
+                peak_ts = seg10.idxmax() if not seg10.empty else st_ts
+                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                hover = (
+                    f"<b>Cleaning / Dust Resuspension</b><br>"
+                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                    f"Peak PM10: {float(seg10.max()):.0f} µg/m³ · PM2.5: {float(seg25.max()):.0f} µg/m³"
+                )
+                events.append(
+                    {
+                        "category": "Home Activity",
+                        "type": "Cleaning / Dust",
+                        "start_ts": st_ts,
+                        "end_ts": en_ts,
+                        "focus_ts": peak_ts,
+                        "duration_min": dur_min,
+                        "color": "#A855F7",
+                        "symbol": "square",
+                        "hover": hover,
+                    }
+                )
+
+        # 2c. Cooking / vapors vs 2d. Isolated VOC / aerosol burst
+        if "voc_app" in m1.columns:
+            voc_base = m1["voc_app"].rolling("30min", min_periods=5).median().shift(3)
+            voc_rise = m1["voc_app"] - voc_base
+
+            if "pm25_app" in m1.columns:
+                pm25_base = m1["pm25_app"].rolling("30min", min_periods=5).median().shift(3)
+                pm25_rise = m1["pm25_app"] - pm25_base
+
+                cook_flag = (voc_rise >= 1.2) & (pm25_rise >= 10.0)
+                for st_ts, en_ts in _merge_flag_intervals(cook_flag, min_len=2, gap_tolerance_min=10):
+                    seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
+                    seg_p = m1["pm25_app"].loc[st_ts:en_ts].dropna()
+                    peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
+                    dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                    hover = (
+                        f"<b>Cooking / Vapors</b><br>"
+                        f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                        f"Peak VOC: {float(seg_v.max()):.1f} idx · Peak PM2.5: {float(seg_p.max()):.0f} µg/m³"
+                    )
+                    events.append(
+                        {
+                            "category": "Home Activity",
+                            "type": "Cooking / Vapors",
+                            "start_ts": st_ts,
+                            "end_ts": en_ts,
+                            "focus_ts": peak_ts,
+                            "duration_min": dur_min,
+                            "color": "#FB923C",
+                            "symbol": "pentagon",
+                            "hover": hover,
+                        }
+                    )
+
+                voc_only_flag = (voc_rise >= 1.5) & (pm25_rise < 5.0)
+            else:
+                voc_only_flag = voc_rise >= 1.5
+
+            for st_ts, en_ts in _merge_flag_intervals(voc_only_flag, min_len=2, gap_tolerance_min=6):
+                seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
+                peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
+                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                hover = (
+                    f"<b>Aerosol / Chemical VOC Burst</b><br>"
+                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                    f"Peak VOC: {float(seg_v.max()):.1f} idx (PM2.5 unchanged)"
+                )
+                events.append(
+                    {
+                        "category": "Home Activity",
+                        "type": "Aerosol / VOC Burst",
+                        "start_ts": st_ts,
+                        "end_ts": en_ts,
+                        "focus_ts": peak_ts,
+                        "duration_min": dur_min,
+                        "color": "#FBBF24",
+                        "symbol": "hexagon",
+                        "hover": hover,
+                    }
+                )
+
+    # 3. MAINTENANCE EVENTS (water tank, filter replacement, deep clean)
+    if "wacd" in view.columns:
+        w_s = view["wacd"].fillna("").astype(str).str.strip().str.upper()
+        valid_w = w_s[w_s != ""]
+        if len(valid_w) >= 2:
+            is_alert = valid_w != "NONE"
+            refills = valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index
+            empties = valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index
+
+            for ts in empties:
+                code = valid_w.loc[ts]
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Water Tank Empty",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#EF4444",
+                        "symbol": "x",
+                        "hover": f"<b>Water Tank Empty Alert</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Alert code: {code}",
+                    }
+                )
+
+            for ts in refills:
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Water Tank Refilled",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#38BDF8",
+                        "symbol": "diamond",
+                        "hover": f"<b>Water Tank Refilled</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Humidifier reservoir topped up",
+                    }
+                )
+
+    if "hflr" in view.columns:
+        hflr_s = pd.to_numeric(view["hflr"], errors="coerce").dropna()
+        if len(hflr_s) >= 2:
+            diffs = hflr_s.diff()
+            for ts in diffs[diffs > 5].index:
+                prev_v = float(hflr_s.loc[:ts].iloc[-2])
+                new_v = float(hflr_s.loc[ts])
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Filter Replaced",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#22C55E",
+                        "symbol": "star",
+                        "hover": f"<b>HEPA + Carbon Filter Replaced</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Life reset: {prev_v:.0f}% → {new_v:.0f}%",
+                    }
+                )
+
+    if "cltr" in view.columns:
+        cltr_s = pd.to_numeric(view["cltr"], errors="coerce").dropna()
+        if len(cltr_s) >= 2:
+            diffs = cltr_s.diff()
+            for ts in diffs[diffs > 50].index:
+                prev_h = float(cltr_s.loc[:ts].iloc[-2])
+                new_h = float(cltr_s.loc[ts])
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Deep Clean Completed",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#2DD4BF",
+                        "symbol": "star-diamond",
+                        "hover": f"<b>Deep Clean Cycle Completed</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Countdown reset: {prev_h:.0f}h → {new_h:.0f}h",
+                    }
+                )
+
+    events.sort(key=lambda e: e["focus_ts"])
+    return events
+
+
+def detect_timeline_events(view: pd.DataFrame, spike_thresholds: dict[str, float]) -> list[dict]:
+    """Extract pollution spikes, inferred home activities, and maintenance events for the timeline."""
+    events: list[dict] = []
+
+    # 1. POLLUTION SPIKES (all 5 core pollutants)
+    for col in CORE_POLLUTANTS:
+        if col not in view.columns or not view[col].notna().any():
+            continue
+        thr = float(spike_thresholds[col])
+        s = view[col].resample("1min").mean().interpolate(limit=3).dropna()
+        if s.empty:
+            continue
+
+        above = s > thr
+        groups = (above != above.shift()).cumsum()
+        dec = 3 if col == "hcho_app" else 1
+
+        for _, seg in s.groupby(groups):
+            if not (seg > thr).all() or len(seg) < 2:
+                continue
+            start_ts = seg.index[0]
+            end_ts = seg.index[-1]
+            peak_ts = seg.idxmax()
+            peak_val = float(seg.max())
+            end_val = float(seg.iloc[-1])
+            is_ongoing = end_ts == s.index[-1]
+            dur_min = int(round((end_ts - start_ts).total_seconds() / 60)) + 1
+            recovery_min = max(1, int(round((end_ts - peak_ts).total_seconds() / 60)))
+            decay_rate = (peak_val - end_val) / recovery_min
+
+            nearest_idx = int(np.abs(view.index - peak_ts).argmin())
+            fan_mode = fmt_raw(view.iloc[nearest_idx].get("fnsp")) if len(view) > 0 else "—"
+
+            cleanup_txt = (
+                "Ongoing"
+                if is_ongoing
+                else f"{recovery_min} min (decay {decay_rate:.2f} {UNITS[col]}/min)"
+            )
+            hover = (
+                f"<b>Spike: {SHORT_NAMES[col]}</b><br>"
+                f"Peak: <b>{peak_val:.{dec}f} {UNITS[col]}</b> (threshold &gt;{thr:g})<br>"
+                f"Window: {start_ts.strftime('%d %b %H:%M')} → {'Ongoing' if is_ongoing else end_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                f"Cleanup from peak: {cleanup_txt}<br>"
+                f"Fan at peak: {fan_mode}"
+            )
+            events.append(
+                {
+                    "category": "Pollution Spikes",
+                    "type": f"{SHORT_NAMES[col]} Spike",
+                    "start_ts": start_ts,
+                    "end_ts": end_ts,
+                    "focus_ts": peak_ts,
+                    "duration_min": dur_min,
+                    "color": POLLUTANT_COLORS[col],
+                    "symbol": "circle",
+                    "hover": hover,
+                }
+            )
+
+    # 2. HOME ACTIVITIES (inferred from 1-min resampled multi-sensor signatures)
+    num_cols = [c for c in ("temp_c", "humidity_pct", "pm25_app", "pm10_app", "voc_app") if c in view.columns]
+    if num_cols:
+        m1 = view[num_cols].resample("1min").mean().interpolate(limit=3)
+
+        # 2a. Window opened / airing: rapid temp drop + RH or VOC drop (or steep temp drop)
+        if "temp_c" in m1.columns:
+            dt_15 = m1["temp_c"] - m1["temp_c"].shift(15)
+            drh_15 = (
+                (m1["humidity_pct"] - m1["humidity_pct"].shift(15))
+                if "humidity_pct" in m1.columns
+                else pd.Series(0.0, index=m1.index)
+            )
+            dvoc_15 = (
+                (m1["voc_app"] - m1["voc_app"].shift(15))
+                if "voc_app" in m1.columns
+                else pd.Series(0.0, index=m1.index)
+            )
+            win_flag = ((dt_15 <= -0.7) & ((drh_15 <= -3.5) | (dvoc_15 <= -0.5))) | (dt_15 <= -1.2)
+
+            for st_ts, en_ts in _merge_flag_intervals(win_flag, min_len=2, gap_tolerance_min=8):
+                look_start = st_ts - pd.Timedelta(minutes=15)
+                seg_t = m1["temp_c"].loc[look_start:en_ts].dropna()
+                t_drop = float(seg_t.min() - seg_t.iloc[0]) if len(seg_t) >= 2 else 0.0
+                rh_note = ""
+                if "humidity_pct" in m1.columns:
+                    seg_h = m1["humidity_pct"].loc[look_start:en_ts].dropna()
+                    if len(seg_h) >= 2:
+                        rh_note = f"<br>Humidity shift: {float(seg_h.min() - seg_h.iloc[0]):+.0f}%"
+                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                mid_ts = st_ts + (en_ts - st_ts) / 2
+                hover = (
+                    f"<b>Window Opened / Airing</b><br>"
+                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                    f"Temp drop: {t_drop:+.1f} °C{rh_note}"
+                )
+                events.append(
+                    {
+                        "category": "Home Activity",
+                        "type": "Window Opened",
+                        "start_ts": st_ts,
+                        "end_ts": en_ts,
+                        "focus_ts": mid_ts,
+                        "duration_min": dur_min,
+                        "color": "#06B6D4",
+                        "symbol": "triangle-down",
+                        "hover": hover,
+                    }
+                )
+
+        # 2b. Cleaning / vacuuming / dusting: coarse PM10 jump >> PM2.5
+        if "pm10_app" in m1.columns and "pm25_app" in m1.columns:
+            pm10_base = m1["pm10_app"].rolling("30min", min_periods=5).median().shift(3)
+            pm10_rise = m1["pm10_app"] - pm10_base
+            coarse_excess = m1["pm10_app"] - m1["pm25_app"]
+            clean_flag = (pm10_rise >= 15.0) & (
+                (coarse_excess >= 10.0) | (m1["pm10_app"] >= 1.6 * m1["pm25_app"].clip(lower=1.0))
+            )
+
+            for st_ts, en_ts in _merge_flag_intervals(clean_flag, min_len=2, gap_tolerance_min=8):
+                seg10 = m1["pm10_app"].loc[st_ts:en_ts].dropna()
+                seg25 = m1["pm25_app"].loc[st_ts:en_ts].dropna()
+                peak_ts = seg10.idxmax() if not seg10.empty else st_ts
+                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                hover = (
+                    f"<b>Cleaning / Dust Resuspension</b><br>"
+                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                    f"Peak PM10: {float(seg10.max()):.0f} µg/m³ · PM2.5: {float(seg25.max()):.0f} µg/m³"
+                )
+                events.append(
+                    {
+                        "category": "Home Activity",
+                        "type": "Cleaning / Dust",
+                        "start_ts": st_ts,
+                        "end_ts": en_ts,
+                        "focus_ts": peak_ts,
+                        "duration_min": dur_min,
+                        "color": "#A855F7",
+                        "symbol": "square",
+                        "hover": hover,
+                    }
+                )
+
+        # 2c. Cooking / vapors vs 2d. Isolated VOC / aerosol burst
+        if "voc_app" in m1.columns:
+            voc_base = m1["voc_app"].rolling("30min", min_periods=5).median().shift(3)
+            voc_rise = m1["voc_app"] - voc_base
+
+            if "pm25_app" in m1.columns:
+                pm25_base = m1["pm25_app"].rolling("30min", min_periods=5).median().shift(3)
+                pm25_rise = m1["pm25_app"] - pm25_base
+
+                cook_flag = (voc_rise >= 1.2) & (pm25_rise >= 10.0)
+                for st_ts, en_ts in _merge_flag_intervals(cook_flag, min_len=2, gap_tolerance_min=10):
+                    seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
+                    seg_p = m1["pm25_app"].loc[st_ts:en_ts].dropna()
+                    peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
+                    dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                    hover = (
+                        f"<b>Cooking / Vapors</b><br>"
+                        f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                        f"Peak VOC: {float(seg_v.max()):.1f} idx · Peak PM2.5: {float(seg_p.max()):.0f} µg/m³"
+                    )
+                    events.append(
+                        {
+                            "category": "Home Activity",
+                            "type": "Cooking / Vapors",
+                            "start_ts": st_ts,
+                            "end_ts": en_ts,
+                            "focus_ts": peak_ts,
+                            "duration_min": dur_min,
+                            "color": "#FB923C",
+                            "symbol": "pentagon",
+                            "hover": hover,
+                        }
+                    )
+
+                voc_only_flag = (voc_rise >= 1.5) & (pm25_rise < 5.0)
+            else:
+                voc_only_flag = voc_rise >= 1.5
+
+            for st_ts, en_ts in _merge_flag_intervals(voc_only_flag, min_len=2, gap_tolerance_min=6):
+                seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
+                peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
+                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+                hover = (
+                    f"<b>Aerosol / Chemical VOC Burst</b><br>"
+                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                    f"Peak VOC: {float(seg_v.max()):.1f} idx (PM2.5 unchanged)"
+                )
+                events.append(
+                    {
+                        "category": "Home Activity",
+                        "type": "Aerosol / VOC Burst",
+                        "start_ts": st_ts,
+                        "end_ts": en_ts,
+                        "focus_ts": peak_ts,
+                        "duration_min": dur_min,
+                        "color": "#FBBF24",
+                        "symbol": "hexagon",
+                        "hover": hover,
+                    }
+                )
+
+    # 3. MAINTENANCE EVENTS (water tank, filter replacement, deep clean)
+    if "wacd" in view.columns:
+        w_s = view["wacd"].fillna("").astype(str).str.strip().str.upper()
+        valid_w = w_s[w_s != ""]
+        if len(valid_w) >= 2:
+            is_alert = valid_w != "NONE"
+            refills = valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index
+            empties = valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index
+
+            for ts in empties:
+                code = valid_w.loc[ts]
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Water Tank Empty",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#EF4444",
+                        "symbol": "x",
+                        "hover": f"<b>Water Tank Empty Alert</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Alert code: {code}",
+                    }
+                )
+
+            for ts in refills:
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Water Tank Refilled",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#38BDF8",
+                        "symbol": "diamond",
+                        "hover": f"<b>Water Tank Refilled</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Humidifier reservoir topped up",
+                    }
+                )
+
+    if "hflr" in view.columns:
+        hflr_s = pd.to_numeric(view["hflr"], errors="coerce").dropna()
+        if len(hflr_s) >= 2:
+            diffs = hflr_s.diff()
+            for ts in diffs[diffs > 5].index:
+                prev_v = float(hflr_s.loc[:ts].iloc[-2])
+                new_v = float(hflr_s.loc[ts])
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Filter Replaced",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#22C55E",
+                        "symbol": "star",
+                        "hover": f"<b>HEPA + Carbon Filter Replaced</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Life reset: {prev_v:.0f}% → {new_v:.0f}%",
+                    }
+                )
+
+    if "cltr" in view.columns:
+        cltr_s = pd.to_numeric(view["cltr"], errors="coerce").dropna()
+        if len(cltr_s) >= 2:
+            diffs = cltr_s.diff()
+            for ts in diffs[diffs > 50].index:
+                prev_h = float(cltr_s.loc[:ts].iloc[-2])
+                new_h = float(cltr_s.loc[ts])
+                events.append(
+                    {
+                        "category": "Maintenance",
+                        "type": "Deep Clean Completed",
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "focus_ts": ts,
+                        "duration_min": 0,
+                        "color": "#2DD4BF",
+                        "symbol": "star-diamond",
+                        "hover": f"<b>Deep Clean Cycle Completed</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Countdown reset: {prev_h:.0f}h → {new_h:.0f}h",
+                    }
+                )
+
+    events.sort(key=lambda e: e["focus_ts"])
+    return events
+
+
+def render_event_timeline(view: pd.DataFrame):
+    """Render clean multi-swimlane Event Timeline synchronized with the top calendar range."""
+    tl_h1, tl_h2 = st.columns([2.6, 1.0], vertical_alignment="center")
+    with tl_h1:
+        st.subheader(":material/timeline: Event timeline")
+    with tl_h2:
+        with st.popover(":material/tune: Spike thresholds", use_container_width=True):
+            t_pm25 = st.number_input("PM2.5 threshold (µg/m³)", min_value=1.0, value=15.0, step=1.0)
+            t_pm10 = st.number_input("PM10 threshold (µg/m³)", min_value=1.0, value=45.0, step=1.0)
+            t_voc = st.number_input("VOC threshold (index)", min_value=0.5, value=4.0, step=0.5)
+            t_nox = st.number_input("NO₂ threshold (index)", min_value=0.5, value=4.0, step=0.5)
+            t_hcho = st.number_input(
+                "HCHO threshold (mg/m³)", min_value=0.005, value=0.098, step=0.005, format="%.3f"
+            )
+
+    thresholds = {
+        "pm25_app": t_pm25,
+        "pm10_app": t_pm10,
+        "voc_app": t_voc,
+        "nox_app": t_nox,
+        "hcho_app": t_hcho,
+    }
+
+    all_events = detect_timeline_events(view, thresholds)
+
+    f_col1, f_col2 = st.columns([2.2, 1.8], vertical_alignment="center")
+    with f_col1:
+        active_cats = st.multiselect(
+            "Event layers",
+            options=["Pollution Spikes", "Home Activity", "Maintenance"],
+            default=["Pollution Spikes", "Home Activity", "Maintenance"],
+            label_visibility="collapsed",
+        )
+    with f_col2:
+        n_spikes = sum(1 for e in all_events if e["category"] == "Pollution Spikes")
+        n_home = sum(1 for e in all_events if e["category"] == "Home Activity")
+        n_maint = sum(1 for e in all_events if e["category"] == "Maintenance")
+        render_html(
+            f"""
+            <div style="text-align:right; font-size:0.78rem; opacity:0.72;">
+                Detected: <b>{n_spikes}</b> spikes · <b>{n_home}</b> home · <b>{n_maint}</b> maintenance
+            </div>
+            """
+        )
+
+    filtered = [e for e in all_events if e["category"] in active_cats]
+
+    cat_order = {"Pollution Spikes": 0, "Home Activity": 1, "Maintenance": 2}
+    type_counts: dict[str, int] = {}
+    type_meta: dict[str, dict] = {}
+    for ev in filtered:
+        t = ev["type"]
+        type_counts[t] = type_counts.get(t, 0) + 1
+        if t not in type_meta:
+            type_meta[t] = ev
+
+    sorted_types = sorted(
+        type_meta.keys(),
+        key=lambda t: (cat_order.get(type_meta[t]["category"], 9), -type_counts[t], t),
+    )
+    lane_label_for = {t: f"{t} ({type_counts[t]})" for t in sorted_types}
+
+    lanes_bottom_to_top = [lane_label_for[t] for t in reversed(sorted_types)]
+    if "Maintenance" in active_cats and not any(
+        e["category"] == "Maintenance" for e in filtered
+    ):
+        lanes_bottom_to_top.insert(0, "Maintenance (0)")
+
+    if not lanes_bottom_to_top:
+        st.info("No events detected in the selected date range and active layers.")
+        return
+
+    fig = go.Figure()
+
+    for ev in filtered:
+        if ev["duration_min"] >= 2 and ev["end_ts"] > ev["start_ts"]:
+            y_lbl = lane_label_for[ev["type"]]
+            fig.add_trace(
+                go.Scatter(
+                    x=[ev["start_ts"], ev["end_ts"]],
+                    y=[y_lbl, y_lbl],
+                    mode="lines",
+                    line=dict(color=ev["color"], width=11),
+                    opacity=0.38,
+                    customdata=[ev["hover"], ev["hover"]],
+                    hovertemplate="%{customdata}<extra></extra>",
+                    showlegend=False,
+                )
+            )
+
+    for cat in ("Pollution Spikes", "Home Activity", "Maintenance"):
+        cat_evs = [e for e in filtered if e["category"] == cat]
+        if not cat_evs:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=[e["focus_ts"] for e in cat_evs],
+                y=[lane_label_for[e["type"]] for e in cat_evs],
+                mode="markers",
+                name=cat,
+                legendgroup=cat,
+                marker=dict(
+                    color=[e["color"] for e in cat_evs],
+                    symbol=[e["symbol"] for e in cat_evs],
+                    size=11,
+                    line=dict(color="#0B1220", width=1.5),
+                ),
+                customdata=[e["hover"] for e in cat_evs],
+                hovertemplate="%{customdata}<extra></extra>",
+            )
+        )
+
+    if "Maintenance (0)" in lanes_bottom_to_top:
+        fig.add_trace(
+            go.Scatter(
+                x=[view.index.min()],
+                y=["Maintenance (0)"],
+                mode="markers",
+                marker=dict(opacity=0, size=1),
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+
+    fig.update_yaxes(
+        categoryorder="array",
+        categoryarray=lanes_bottom_to_top,
+        gridcolor="rgba(148,163,184,0.12)",
+        zeroline=False,
+        tickfont=dict(size=12),
+    )
+    fig.update_xaxes(
+        range=[view.index.min(), view.index.max()],
+        gridcolor="rgba(148,163,184,0.10)",
+        showspikes=True,
+        spikemode="across",
+        spikesnap="cursor",
+        spikecolor="rgba(148,163,184,0.35)",
+        spikethickness=1,
+        spikedash="dot",
+    )
+    fig.update_layout(
+        height=max(250, 44 * len(lanes_bottom_to_top) + 75),
+        margin=dict(l=10, r=10, t=38, b=10),
+        hovermode="closest",
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            x=0,
+            font=dict(size=12),
+            itemsizing="constant",
+        ),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
+
+    if not filtered:
+        st.info("No events detected in the selected date range.")
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    
 def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFrame:
     s = view[col].resample("1min").mean().interpolate(limit=3).dropna()
     if s.empty:
@@ -2576,98 +3697,8 @@ def dashboard():
         )
         st.plotly_chart(fig, use_container_width=True)
 
-        st.subheader(":material/analytics: Air quality breakdown (MyDyson scales)")
-        valid_core = view[CORE_POLLUTANTS].dropna(how="all")
-        if not valid_core.empty:
-            scores_df = pd.DataFrame(index=valid_core.index)
-            for col in CORE_POLLUTANTS:
-                scores_df[col] = valid_core[col].apply(lambda v: severity_score(v, col)[1])
-            dom_shares = scores_df.idxmax(axis=1).value_counts(normalize=True) * 100
-        else:
-            dom_shares = pd.Series(dtype=float)
-
-        tier_rows = []
-        for col in CORE_POLLUTANTS:
-            s = view[col].dropna()
-            if s.empty:
-                continue
-            counts = classify_series(s, col).value_counts(normalize=True) * 100
-            dec = 3 if col == "hcho_app" else 1
-            tier_rows.append(
-                {
-                    "Pollutant": SHORT_NAMES[col],
-                    "Avg": round(float(s.mean()), dec),
-                    "Max": round(float(s.max()), dec),
-                    "Max at": s.idxmax().strftime("%d %b %H:%M"),
-                    "Good (%)": round(float(counts.get(0.0, 0.0)), 1),
-                    "Moderate (%)": round(float(counts.get(1.0, 0.0)), 1),
-                    "Bad+ (%)": round(float(sum(counts.get(float(k), 0.0) for k in range(2, 6))), 1),
-                    "Dominant (%)": round(float(dom_shares.get(col, 0.0)), 1),
-                }
-            )
-
-        st.dataframe(pd.DataFrame(tier_rows), hide_index=True, use_container_width=True)
-
-        st.subheader(":material/bolt: Pollution spikes & cleanup time")
-        sp1, sp2 = st.columns([1, 2])
-        spike_col = sp1.selectbox(
-            "Pollutant to scan", options=CORE_POLLUTANTS, format_func=SHORT_NAMES.get, index=0
-        )
-        default_thr = {
-            "pm25_app": 15.0,
-            "pm10_app": 45.0,
-            "voc_app": 4.0,
-            "nox_app": 4.0,
-            "hcho_app": 0.098,
-        }[spike_col]
-        spike_thr = sp2.number_input(
-            f"Event threshold ({METRICS[spike_col]})",
-            min_value=0.0,
-            value=float(default_thr),
-            step=0.005 if spike_col == "hcho_app" else 1.0,
-            format="%.3f" if spike_col == "hcho_app" else "%.1f",
-        )
-
-        events_df = detect_spikes(view, spike_col, spike_thr)
-        if events_df.empty:
-            st.info(f"No events above {spike_thr} recorded in the selected date range.")
-        else:
-            st.dataframe(events_df, hide_index=True, use_container_width=True)
-
-        with st.expander(":material/compare_arrows: Compare dew-point model with purifier's auto target (rect)"):
-            rect = pd.to_numeric(df["rect"], errors="coerce") if "rect" in df.columns else None
-            if rect is None or not rect.notna().any() or "temp_c" not in df.columns:
-                st.info("Waiting for 'rect' values from the phone logger.")
-            else:
-                cmp = (
-                    pd.DataFrame({"temp_c": df["temp_c"], "rect": rect})
-                    .dropna()
-                    .resample("15min")
-                    .mean()
-                    .dropna()
-                )
-                _, mine, _ = optimal_humidity(cmp["temp_c"], *dew_comfort)
-                cfig = go.Figure()
-                cfig.add_trace(
-                    go.Scatter(
-                        x=cmp.index,
-                        y=cmp["rect"],
-                        mode="lines",
-                        line_shape="hv",
-                        name="Purifier target (rect)",
-                    )
-                )
-                cfig.add_trace(go.Scatter(x=cmp.index, y=mine, mode="lines", name="Dew-point estimate"))
-                cfig.update_layout(
-                    height=280,
-                    margin=dict(l=10, r=10, t=20, b=10),
-                    legend=dict(orientation="h"),
-                    yaxis_title="Humidity (%)",
-                )
-                st.plotly_chart(cfig, use_container_width=True)
-
-        with st.expander(f":material/table_rows: Raw data (latest 50 of {len(view):,} readings in range)"):
-            st.dataframe(view.tail(50).iloc[::-1], use_container_width=True)
+        render_air_quality_breakdown(view)
+        render_event_timeline(view)
 
     # ==========================================================================
     # TAB 3: MONTHLY REPORT
