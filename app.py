@@ -1,6 +1,8 @@
 import json
 import math
 import os
+import subprocess
+import sys
 import urllib.error
 import urllib.request
 from datetime import timedelta
@@ -14,8 +16,8 @@ from plotly.subplots import make_subplots
 
 DATA_FILE = Path.home() / "Dyson" / "env.csv"
 TIMEZONE = "Europe/Warsaw"
-OUTDOOR_LAT = 52.2297
-OUTDOOR_LON = 21.0122
+OUTDOOR_LAT = 52.1653
+OUTDOOR_LON = 21.0903
 
 # Approximate Dyson PH2 purified intake/CADR airflow (m³/h) by fan speed 1–10
 DYSON_PH2_FLOW_M3H = {
@@ -104,7 +106,7 @@ FREE_MODEL_PRESETS = [
     "liquid/lfm-2.5-2.6b:free",
 ]
 
-st.set_page_config(page_title="Dyson Air Analyzer", layout="wide")
+st.set_page_config(page_title="Dyson Extended", layout="wide")
 
 st.markdown(
     """
@@ -292,32 +294,143 @@ def optimal_humidity(temp_c, dew_low, dew_high):
 
 
 @st.cache_data(ttl=900, show_spinner=False)
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.asin(math.sqrt(a))
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _fetch_gios_stations() -> list[dict]:
+    url = "https://api.gios.gov.pl/pjp-api/rest/station/findAll"
+    req = urllib.request.Request(url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
+    with urllib.request.urlopen(req, timeout=6) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _latest_gios_sensor_value(sensor_id: int) -> float | None:
+    try:
+        d_url = f"https://api.gios.gov.pl/pjp-api/rest/data/getData/{sensor_id}"
+        req = urllib.request.Request(d_url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            payload = json.loads(r.read().decode("utf-8"))
+        # GIOŚ zwraca najnowsze godziny na początku; pomijamy ewentualny null z bieżącej godziny
+        for item in (payload.get("values") or [])[:6]:
+            if item.get("value") is not None:
+                return float(item["value"])
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_gios_nearest_pm(lat: float, lon: float) -> dict:
+    stations = _fetch_gios_stations()
+    ranked = []
+    for st_obj in stations:
+        try:
+            s_lat = float(st_obj["gegrLat"])
+            s_lon = float(st_obj["gegrLon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        ranked.append((_haversine_km(lat, lon, s_lat, s_lon), st_obj))
+
+    ranked.sort(key=lambda x: x[0])
+
+    pm25_val, pm10_val = None, None
+    station_label = None
+
+    for _, st_obj in ranked[:6]:
+        if pm25_val is not None and pm10_val is not None:
+            break
+        st_id = st_obj.get("id")
+        st_name = st_obj.get("stationName", "GIOŚ")
+        if st_id is None:
+            continue
+        try:
+            s_url = f"https://api.gios.gov.pl/pjp-api/rest/station/sensors/{st_id}"
+            req = urllib.request.Request(s_url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
+            with urllib.request.urlopen(req, timeout=4) as r:
+                sensors = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            continue
+
+        for sensor in sensors:
+            code = ((sensor.get("param") or {}).get("paramCode") or "").upper()
+            sensor_id = sensor.get("id")
+            if sensor_id is None:
+                continue
+            if code == "PM2.5" and pm25_val is None:
+                val = _latest_gios_sensor_value(sensor_id)
+                if val is not None:
+                    pm25_val = val
+                    if station_label is None:
+                        station_label = st_name
+            elif code == "PM10" and pm10_val is None:
+                val = _latest_gios_sensor_value(sensor_id)
+                if val is not None:
+                    pm10_val = val
+                    if station_label is None:
+                        station_label = st_name
+
+    return {
+        "pm25": pm25_val,
+        "pm10": pm10_val,
+        "station_name": station_label,
+    }
+
+
+@st.cache_data(ttl=900, show_spinner=False)
 def fetch_outdoor_warsaw() -> dict | None:
-    """Fetch current outdoor PM2.5, PM10, temperature, humidity, and dew point for Warsaw via Open-Meteo."""
-    aq_url = (
-        f"https://air-quality-api.open-meteo.com/v1/air-quality"
-        f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
-        f"&current=pm2_5,pm10&timezone=Europe%2FWarsaw"
-    )
+    """Fetch outdoor PM2.5/PM10 from nearest GIOŚ station (Wilanów) and weather from Open-Meteo."""
+    wx_cur = {}
     wx_url = (
         f"https://api.open-meteo.com/v1/forecast"
         f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
         f"&current=temperature_2m,relative_humidity_2m,dew_point_2m&timezone=Europe%2FWarsaw"
     )
     try:
-        with urllib.request.urlopen(aq_url, timeout=4) as r:
-            aq_cur = json.loads(r.read().decode("utf-8")).get("current", {})
         with urllib.request.urlopen(wx_url, timeout=4) as r:
             wx_cur = json.loads(r.read().decode("utf-8")).get("current", {})
-        return {
-            "pm25": float(aq_cur["pm2_5"]) if aq_cur.get("pm2_5") is not None else None,
-            "pm10": float(aq_cur["pm10"]) if aq_cur.get("pm10") is not None else None,
-            "temp_c": float(wx_cur["temperature_2m"]) if wx_cur.get("temperature_2m") is not None else None,
-            "humidity_pct": float(wx_cur["relative_humidity_2m"]) if wx_cur.get("relative_humidity_2m") is not None else None,
-            "dew_point_c": float(wx_cur["dew_point_2m"]) if wx_cur.get("dew_point_2m") is not None else None,
-        }
     except Exception:
-        return None
+        pass
+
+    pm25, pm10, station_name = None, None, None
+    try:
+        gios = _fetch_gios_nearest_pm(OUTDOOR_LAT, OUTDOOR_LON)
+        pm25 = gios["pm25"]
+        pm10 = gios["pm10"]
+        station_name = gios["station_name"]
+    except Exception:
+        pass
+
+    # Fallback do Open-Meteo Air Quality tylko jeśli GIOŚ jest całkowicie niedostępny
+    if pm25 is None and pm10 is None:
+        aq_url = (
+            f"https://air-quality-api.open-meteo.com/v1/air-quality"
+            f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+            f"&current=pm2_5,pm10&timezone=Europe%2FWarsaw"
+        )
+        try:
+            with urllib.request.urlopen(aq_url, timeout=4) as r:
+                aq_cur = json.loads(r.read().decode("utf-8")).get("current", {})
+            pm25 = float(aq_cur["pm2_5"]) if aq_cur.get("pm2_5") is not None else None
+            pm10 = float(aq_cur["pm10"]) if aq_cur.get("pm10") is not None else None
+            station_name = "Open-Meteo (fallback)"
+        except Exception:
+            if not wx_cur:
+                return None
+
+    return {
+        "pm25": pm25,
+        "pm10": pm10,
+        "temp_c": float(wx_cur["temperature_2m"]) if wx_cur.get("temperature_2m") is not None else None,
+        "humidity_pct": float(wx_cur["relative_humidity_2m"]) if wx_cur.get("relative_humidity_2m") is not None else None,
+        "dew_point_c": float(wx_cur["dew_point_2m"]) if wx_cur.get("dew_point_2m") is not None else None,
+        "station_name": station_name,
+    }
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1740,7 +1853,7 @@ def dashboard():
                     """
                 )
             with hr_gear:
-                with st.popover(":material/settings:", help="Sparkline time window"):
+                with st.popover(":material/settings:", help="Display & room settings"):
                     win_choice = (
                         st.segmented_control(
                             "Sparkline window",
@@ -1751,6 +1864,67 @@ def dashboard():
                         )
                         or "6h"
                     )
+                    room_vol = st.number_input(
+                        "Room volume (m³)",
+                        min_value=10.0,
+                        max_value=250.0,
+                        value=float(st.session_state["room_volume_m3"]),
+                        step=5.0,
+                        key="room_vol_input",
+                    )
+                    st.session_state["room_volume_m3"] = room_vol
+                    st.divider()
+                    if st.button("Diagnose setup", use_container_width=True, key="diagnose_setup_btn"):
+                        diag_path = Path(__file__).with_name("diagnose.py")
+                        try:
+                            proc = subprocess.run(
+                                [sys.executable, str(diag_path), "--json"],
+                                capture_output=True,
+                                text=True,
+                                timeout=25,
+                            )
+                            st.session_state["diagnose_report"] = json.loads(proc.stdout)
+                        except Exception as exc:
+                            st.session_state["diagnose_report"] = {"error": str(exc)}
+
+        if "diagnose_report" in st.session_state:
+            rep = st.session_state["diagnose_report"]
+            with st.container(border=True):
+                d_hdr_l, d_hdr_r = st.columns([4.0, 1.0], vertical_alignment="center")
+                if "error" in rep:
+                    d_hdr_l.error(f"Diagnostics failed: {rep['error']}")
+                else:
+                    checks = rep.get("checks", [])
+                    fails = sum(1 for c in checks if c.get("status") == "FAIL")
+                    warns = sum(1 for c in checks if c.get("status") == "WARN")
+                    ts_str = rep.get("timestamp", "")[:19].replace("T", " ")
+                    if fails == 0 and warns == 0:
+                        d_hdr_l.markdown(f"**Pipeline Health Check** · :green[ALL SYSTEMS HEALTHY] ({ts_str})")
+                    elif fails == 0:
+                        d_hdr_l.markdown(f"**Pipeline Health Check** · :orange[DEGRADED ({warns} warning)] ({ts_str})")
+                    else:
+                        d_hdr_l.markdown(f"**Pipeline Health Check** · :red[UNHEALTHY ({fails} failed, {warns} warning)] ({ts_str})")
+
+                    badge_colors = {"OK": "#22C55E", "WARN": "#F59E0B", "FAIL": "#EF4444", "SKIP": "#94A3B8"}
+                    rows_html = []
+                    for c in checks:
+                        st_code = c.get("status", "SKIP")
+                        col = badge_colors.get(st_code, "#94A3B8")
+                        fix_html = (
+                            f"<div style='font-size:0.72rem; opacity:0.72; margin-left:56px;'>↳ Fix: <code>{c['fix']}</code></div>"
+                            if c.get("fix") and st_code in ("WARN", "FAIL")
+                            else ""
+                        )
+                        rows_html.append(
+                            f"<div style='margin:4px 0; font-size:0.82rem;'>"
+                            f"<span style='display:inline-block; width:48px; text-align:center; font-weight:700; font-size:0.72rem; color:{col}; border:1px solid {col}66; background:{col}18; border-radius:6px; padding:1px 4px; margin-right:8px;'>{st_code}</span>"
+                            f"<b>{c.get('name', '')}</b> — <span style='opacity:0.85;'>{c.get('detail', '')}</span>"
+                            f"{fix_html}</div>"
+                        )
+                    render_html("".join(rows_html))
+                if d_hdr_r.button("Dismiss", key="diagnose_dismiss_btn", use_container_width=True):
+                    del st.session_state["diagnose_report"]
+                    st.rerun()
 
         if age_min > 15:
             st.warning(f"Latest reading is {age_text}. Check Termux logger or Syncthing.")
@@ -1910,10 +2084,11 @@ def dashboard():
                 out_pm10_s = f"{outdoor['pm10']:.0f}" if outdoor.get("pm10") is not None else "—"
                 out_t_s = f"{outdoor['temp_c']:.1f}°C" if outdoor.get("temp_c") is not None else "—"
                 out_h_s = f"{outdoor['humidity_pct']:.0f}%" if outdoor.get("humidity_pct") is not None else "—"
+                st_tag = outdoor.get("station_name") or "GIOŚ"
                 delta_s = (
-                    f"ΔPM2.5 {vent['pm25_delta']:+.0f} µg/m³"
+                    f"{st_tag} · ΔPM2.5 {vent['pm25_delta']:+.0f}"
                     if vent["pm25_delta"] is not None
-                    else "Open-Meteo"
+                    else st_tag
                 )
                 out_bg = vent["color"]
                 out_text = "#FFFFFF" if out_bg == "#EF4444" else "#0B1220"
@@ -1922,7 +2097,7 @@ def dashboard():
                     <div style="background:{out_bg}; color:{out_text}; border:1px solid rgba(255,255,255,0.18); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between; box-shadow:0 4px 14px {out_bg}44;">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                             <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:700; opacity:0.9;">
-                                {svg("outdoor", 16)}Outdoor (Warsaw)
+                                {svg("outdoor", 16)}Outdoor (Wilanów)
                             </span>
                             <span style="font-size:0.73rem; font-weight:800; color:{out_text}; background:rgba(0,0,0,0.15); padding:2px 8px; border-radius:999px;">
                                 {vent['label']}
@@ -1932,9 +2107,9 @@ def dashboard():
                             <span style="font-size:1.6rem; font-weight:800;">{out_pm25_s} µg/m³</span>
                             <span style="font-size:0.8rem; font-weight:600; opacity:0.82;">PM10 {out_pm10_s} · {out_t_s} / {out_h_s}</span>
                         </div>
-                        <div style="display:flex; justify-content:space-between; font-size:0.72rem; font-weight:600; opacity:0.8;">
+                        <div style="display:flex; justify-content:space-between; gap:8px; font-size:0.72rem; font-weight:600; opacity:0.8;">
                             <span>{vent['reason']}</span>
-                            <span>{delta_s}</span>
+                            <span style="white-space:nowrap;">{delta_s}</span>
                         </div>
                     </div>
                     """
@@ -1945,42 +2120,31 @@ def dashboard():
                     <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between;">
                         <div style="display:flex; justify-content:space-between; align-items:center;">
                             <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:600; opacity:0.9;">
-                                {svg("outdoor", 16)}Outdoor (Warsaw)
+                                {svg("outdoor", 16)}Outdoor (Wilanów)
                             </span>
                             <span style="font-size:0.73rem; font-weight:700; color:#94A3B8; background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:999px;">
                                 Offline
                             </span>
                         </div>
                         <div style="font-size:1.15rem; font-weight:700; opacity:0.6;">Unavailable</div>
-                        <div style="font-size:0.70rem; opacity:0.5;">Open-Meteo unreachable or timed out</div>
+                        <div style="font-size:0.70rem; opacity:0.5;">GIOŚ &amp; Open-Meteo unreachable</div>
                     </div>
                     """
                 )
+                
 
         st.divider()
 
         # --- CURRENT STATE ---
-        cs_hdr_l, cs_hdr_r = st.columns([3.0, 1.0], vertical_alignment="center")
-        with cs_hdr_l:
-            render_html(
-                f"""
-                <div style="margin-bottom:6px;">
-                    <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.45rem; font-weight:800; letter-spacing:0.02em;">
-                        {svg("sliders", 19)} CURRENT STATE
-                    </span>
-                </div>
-                """
-            )
-        with cs_hdr_r:
-            room_vol = st.number_input(
-                "Room volume (m³)",
-                min_value=10.0,
-                max_value=250.0,
-                value=float(st.session_state["room_volume_m3"]),
-                step=5.0,
-                key="room_vol_input",
-            )
-            st.session_state["room_volume_m3"] = room_vol
+        render_html(
+            f"""
+            <div style="margin-bottom:10px;">
+                <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.45rem; font-weight:800; letter-spacing:0.02em;">
+                    {svg("sliders", 19)} CURRENT STATE
+                </span>
+            </div>
+            """
+        )
 
         pwr = fmt_raw(last.get("fpwr"))
         fnsp = fmt_raw(last.get("fnsp"))
