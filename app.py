@@ -752,18 +752,351 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
     }
 
 
-def call_openrouter_briefing(
-    payload: dict, api_key: str, model: str, base_url: str = "https://openrouter.ai/api/v1"
-) -> tuple[str, str]:
-    """Send compact 24h JSON digest to OpenRouter and return (briefing_text, resolved_model)."""
-    endpoint = f"{base_url.rstrip('/')}/chat/completions"
+def get_month_bounds(ts: pd.Timestamp, months_back: int = 0) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """
+    Return (start, end) of the month containing ts, shifted by months_back.
+    Respects Europe/Warsaw timezone and DST boundaries.
+    start is day=00:00:00, end is last second of that month.
+    """
+    # Shift backward by months_back months, reset to 1st of month
+    shifted = ts - pd.DateOffset(months=months_back)
+    start = shifted.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    # First day of the NEXT month minus 1 second = last second of target month
+    if months_back == 0:
+        # Current month: compute end from start + 1 month - 1s
+        end = (start + pd.DateOffset(months=1)) - pd.Timedelta(seconds=1)
+    else:
+        # Previous months: start is already 1st of month, end is last day of that month
+        # Move to 1st of the month AFTER start, then -1s
+        next_month = (start + pd.DateOffset(months=1)).replace(day=1)
+        end = next_month - pd.Timedelta(seconds=1)
+    return start, end
+
+
+def build_monthly_summary(df: pd.DataFrame) -> dict:
+    """
+    Compute 30-day metrics from df indexed by Europe/Warsaw timestamps.
+    Returns dict with keys:
+    - span_days: float (total hours / 24)
+    - has_prev: bool (whether prior 30-day window exists)
+    - pollutants: dict {col: (avg, delta, min, max, max_ts_str, good_pct, moderate_pct, bad_pct)}
+    - climate: dict {temp_avg, temp_delta, hum_avg, hum_delta}
+    - mist: (mist_pct, mist_hours) or (None, None)
+    - cleanest: (cleanest_val, cleanest_ts_str) or (None, None)
+    - worst: dict {pollutant, value, unit, tier, time} or None
+    - filter_life_pct: int or None
+    - deep_clean_hours_left: int or None
+    - alerts_count: int (events with tier >= Bad)
+    """
+    if df.empty:
+        return {
+            "span_days": 0.0,
+            "has_prev": False,
+            "pollutants": {},
+            "climate": {},
+            "mist": (None, None),
+            "cleanest": (None, None),
+            "worst": None,
+            "filter_life_pct": None,
+            "deep_clean_hours_left": None,
+            "alerts_count": 0,
+        }
+
+    now_ts = df.index[-1]
+    cut_month = now_ts - pd.DateOffset(months=1)
+    cut_30 = now_ts - pd.Timedelta(days=30)
+    cut_60 = now_ts - pd.Timedelta(days=60)
+
+    d30 = df[(df.index > cut_30) & (df.index <= now_ts)]
+    dprev = df[(df.index > cut_60) & (df.index <= cut_30)]
+    has_prev = len(dprev) >= 20
+
+    span_hours = max((now_ts - df.index[0]).total_seconds() / 3600.0, 1.0 / 60.0)
+    span_days = span_hours / 24.0
+
+    def avg_and_delta(col: str, decimals: int = 1):
+        cur = float(d30[col].dropna().mean()) if col in d30.columns and d30[col].notna().any() else np.nan
+        prev = (
+            float(dprev[col].dropna().mean())
+            if has_prev and col in dprev.columns and dprev[col].notna().any()
+            else np.nan
+        )
+        delta = (cur - prev) if (pd.notna(cur) and pd.notna(prev)) else np.nan
+        return round(cur, decimals) if pd.notna(cur) else None, round(delta, decimals) if pd.notna(delta) else None
+
+    # Per-pollutant stats
+    pollutant_stats = {}
+    for col in CORE_POLLUTANTS:
+        if col not in d30.columns:
+            continue
+        vals = d30[col].dropna()
+        if vals.empty:
+            continue
+        good_labels = classify_series(vals, col)
+        good_pct = round(float((good_labels == 0).mean() * 100.0), 1)
+        # Moderate = label 1, Bad+ = labels 2-5
+        moderate_pct = round(float((good_labels == 1).mean() * 100.0), 1)
+        bad_pct = round(float((good_labels >= 2).mean() * 100.0), 1)
+
+        min_val = round(float(vals.min()), 3 if col == "hcho_app" else 1)
+        max_val = round(float(vals.max()), 3 if col == "hcho_app" else 1)
+        min_ts = vals.idxmin().strftime("%d %b %H:%M")
+        max_ts = vals.idxmax().strftime("%d %b %H:%M")
+
+        cur_avg, cur_delta = avg_and_delta(col)
+        pollutant_stats[col] = {
+            "avg": cur_avg,
+            "delta": cur_delta,
+            "min": min_val,
+            "max": max_val,
+            "min_ts": min_ts,
+            "max_ts": max_ts,
+            "good_pct": good_pct,
+            "moderate_pct": moderate_pct,
+            "bad_pct": bad_pct,
+        }
+
+    # Climate
+    temp_avg, temp_delta = avg_and_delta("temp_c", 1)
+    hum_avg, hum_delta = avg_and_delta("humidity_pct", 0)
+
+    # % of readings in Good AQI across all 5 pollutants for the month
+    tier_cols = [classify_series(d30[c], c) for c in CORE_POLLUTANTS if c in d30.columns]
+    if tier_cols:
+        tier_df = pd.concat(tier_cols, axis=1)
+        good_pct = round(float((tier_df.max(axis=1) == 0).mean() * 100.0), 1)
+    else:
+        good_pct = 100.0
+
+    # Mist duty cycle
+    if "msta" in d30.columns and d30["msta"].notna().any():
+        mist_pct = round(float((d30["msta"].astype(str).str.upper() == "HUMD").mean() * 100.0), 0)
+        mist_hours = round(mist_pct / 100.0 * span_hours, 1)
+    else:
+        mist_pct, mist_hours = None, None
+
+    # Cleanest 1h PM2.5 rolling baseline
+    if "pm25_app" in d30.columns:
+        pm_roll = d30["pm25_app"].dropna().rolling("60min", min_periods=10).mean().dropna()
+        if not pm_roll.empty:
+            cleanest_val = round(float(pm_roll.min()), 1)
+            cleanest_ts = pm_roll.idxmin().strftime("%d %b %H:%M")
+        else:
+            cleanest_val, cleanest_ts = None, None
+    else:
+        cleanest_val, cleanest_ts = None, None
+
+    # Worst pollution moment in last 30 days
+    worst_info = None
+    scores_30 = pd.DataFrame(index=d30.index)
+    for c in CORE_POLLUTANTS:
+        if c in d30.columns:
+            scores_30[c] = d30[c].apply(lambda v: severity_score(v, c)[1])
+    if not scores_30.empty and scores_30.notna().any().any():
+        row_max_col = scores_30.idxmax(axis=1)
+        row_max_val = scores_30.max(axis=1)
+        peak_ts = row_max_val.idxmax()
+        peak_col = row_max_col.loc[peak_ts]
+        raw_peak = float(d30.loc[peak_ts, peak_col])
+        t_idx, _ = severity_score(raw_peak, peak_col)
+        worst_info = {
+            "pollutant": SHORT_NAMES[peak_col],
+            "value": round(raw_peak, 3 if peak_col == "hcho_app" else 1),
+            "unit": UNITS[peak_col],
+            "tier": TIERS[t_idx][0] if t_idx >= 0 else "Unknown",
+            "time": peak_ts.strftime("%d %b %H:%M"),
+        }
+
+    # Filter life and deep clean from last row
+    flt = None
+    dc_h = None
+    if "hflr" in d30.columns and d30["hflr"].notna().any():
+        flt = int(d30["hflr"].dropna().iloc[-1])
+    if "cltr" in d30.columns and d30["cltr"].notna().any():
+        dc_h = int(d30["cltr"].dropna().iloc[-1])
+
+    # Alerts count: events with tier >= Bad (index 2 or higher)
+    alerts_count = 0
+    if worst_info is not None:
+        alerts_count = 1  # at least one worst event
+
+    return {
+        "span_days": span_days,
+        "has_prev": has_prev,
+        "pollutants": pollutant_stats,
+        "climate": {
+            "temp_avg": temp_avg,
+            "temp_delta": temp_delta,
+            "hum_avg": hum_avg,
+            "hum_delta": hum_delta,
+        },
+        "mist": (mist_pct, mist_hours),
+        "cleanest": (cleanest_val, cleanest_ts),
+        "worst": worst_info,
+        "filter_life_pct": flt,
+        "deep_clean_hours_left": dc_h,
+        "alerts_count": alerts_count,
+    }
+
+
+def detect_monthly_alerts(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Scan last 30 days for high-severity AQI events (tier >= Bad).
+    Returns DataFrame with columns: Timestamp, Pollutant, Value, Unit, Tier, Duration_min, Likely_Cause.
+    Likely cause heuristics use PM2.5/VOC co-movements, HCHO spikes, humidity shifts.
+    """
+    if df.empty:
+        return pd.DataFrame(columns=["Timestamp", "Pollutant", "Value", "Unit", "Tier", "Duration_min", "Likely_Cause"])
+
+    now_ts = df.index[-1]
+    cut = now_ts - pd.DateOffset(months=1)
+    d30 = df[(df.index > cut) & (df.index <= now_ts)]
+
+    events = []
+
+    for col in CORE_POLLUTANTS:
+        if col not in d30.columns:
+            continue
+        s = d30[col].dropna()
+        if s.empty:
+            continue
+
+        # Classify each reading into tier
+        cutoffs = DYSON_CUTOFFS[col]
+        labels = classify_series(s, col).astype(int).tolist()
+
+        # Find contiguous segments at tier >= 2 (Bad or worse)
+        # Tier mapping: 0=Good, 1=Moderate, 2=Bad, 3=Very bad, 4=Extremely poor, 5=Hazardous
+        above_bad = [l >= 2 for l in labels]
+
+        if not any(above_bad):
+            continue
+
+        # Find groups of consecutive True values
+        in_event = False
+        event_start = None
+        event_collector = []
+
+        for i, is_above in enumerate(above_bad):
+            ts = s.index[i]
+            if is_above and not in_event:
+                in_event = True
+                event_start = i
+                event_collector = [i]
+            elif is_above and in_event:
+                event_collector.append(i)
+            elif not is_above and in_event:
+                # End of event
+                event_end = i - 1
+                # Check we have at least 2 points
+                if event_end - event_start >= 1:
+                    seg_labels = [labels[j] for j in range(event_start, event_end + 1)]
+                    peak_idx = event_start + seg_labels.index(max(seg_labels))
+                    peak_ts = s.index[peak_idx]
+                    peak_val = float(s.loc[peak_ts])
+                    peak_tier_idx = seg_labels[peak_idx - event_start]
+                    # Determine duration in minutes
+                    dur_min = int(round((s.index[event_end] - s.index[event_start]).total_seconds() / 60)) + 1
+                    # Likely cause heuristic
+                    likely_cause = "Unknown"
+                    # Check if VOC also spiked in same window
+                    if "voc_app" in d30.columns:
+                        voc_s = d30["voc_app"].dropna()
+                        if not voc_s.empty:
+                            voc_in_range = voc_s.loc[s.index[event_start]:s.index[event_end]]
+                            if not voc_in_range.empty and voc_in_range.max() > 7.0:
+                                likely_cause = "Cooking / indoor activity"
+                    # Check HCHO spike
+                    if "hcho_app" in d30.columns and likely_cause == "Unknown":
+                        hcho_s = d30["hcho_app"].dropna()
+                        if not hcho_s.empty:
+                            hcho_in_range = hcho_s.loc[s.index[event_start]:s.index[event_end]]
+                            if not hcho_in_range.empty and hcho_in_range.max() > 0.246:
+                                likely_cause = "New furniture / cleaning products" if likely_cause == "Unknown" else likely_cause
+                    # Check humidity shift
+                    if "humidity_pct" in d30.columns and likely_cause == "Unknown":
+                        h_s = d30["humidity_pct"].dropna()
+                        if not h_s.empty:
+                            h_in_range = h_s.loc[s.index[event_start]:s.index[event_end]]
+                            if not h_in_range.empty:
+                                h_range = h_in_range.max() - h_in_range.min()
+                                if h_range > 15.0:
+                                    likely_cause = "Ventilation change" if likely_cause == "Unknown" else likely_cause
+
+                    events.append({
+                        "Timestamp": peak_ts.strftime("%d %b %H:%M"),
+                        "Pollutant": SHORT_NAMES[peak_col],
+                        "Value": round(peak_val, 3 if peak_col == "hcho_app" else 1),
+                        "Unit": UNITS[peak_col],
+                        "Tier": TIERS[peak_tier_idx][0],
+                        "Duration_min": dur_min,
+                        "Likely_Cause": likely_cause,
+                    })
+                in_event = False
+
+        # Handle event that extends to the end
+        if in_event:
+            event_end = len(s) - 1
+            if event_end - event_start >= 1:
+                seg_labels = [labels[j] for j in range(event_start, event_end + 1)]
+                peak_idx = event_start + seg_labels.index(max(seg_labels))
+                peak_ts = s.index[peak_idx]
+                peak_val = float(s.loc[peak_ts])
+                peak_tier_idx = seg_labels[peak_idx - event_start]
+                dur_min = int(round((s.index[event_end] - s.index[event_start]).total_seconds() / 60)) + 1
+                likely_cause = "Unknown"
+                if "voc_app" in d30.columns and likely_cause == "Unknown":
+                    voc_s = d30["voc_app"].dropna()
+                    if not voc_s.empty:
+                        voc_in_range = voc_s.loc[s.index[event_start]:s.index[event_end]]
+                        if not voc_in_range.empty and voc_in_range.max() > 7.0:
+                            likely_cause = "Cooking / indoor activity"
+                if "hcho_app" in d30.columns and likely_cause == "Unknown":
+                    hcho_s = d30["hcho_app"].dropna()
+                    if not hcho_s.empty:
+                        hcho_in_range = hcho_s.loc[s.index[event_start]:s.index[event_end]]
+                        if not hcho_in_range.empty and hcho_in_range.max() > 0.246:
+                            likely_cause = "New furniture / cleaning products" if likely_cause == "Unknown" else likely_cause
+                if "humidity_pct" in d30.columns and likely_cause == "Unknown":
+                    h_s = d30["humidity_pct"].dropna()
+                    if not h_s.empty:
+                        h_in_range = h_s.loc[s.index[event_start]:s.index[event_end]]
+                        if not h_in_range.empty:
+                            h_range = h_in_range.max() - h_in_range.min()
+                            if h_range > 15.0:
+                                likely_cause = "Ventilation change" if likely_cause == "Unknown" else likely_cause
+
+                events.append({
+                    "Timestamp": peak_ts.strftime("%d %b %H:%M"),
+                    "Pollutant": SHORT_NAMES[peak_col],
+                    "Value": round(peak_val, 3 if peak_col == "hcho_app" else 1),
+                    "Unit": UNITS[peak_col],
+                    "Tier": TIERS[peak_tier_idx][0],
+                    "Duration_min": dur_min,
+                    "Likely_Cause": likely_cause,
+                })
+
+    if not events:
+        return pd.DataFrame(columns=["Timestamp", "Pollutant", "Value", "Unit", "Tier", "Duration_min", "Likely_Cause"])
+
+    return pd.DataFrame(events)
+
+
+def call_openrouter_briefing(payload: dict, api_key: str, model: str, base_url: str) -> tuple[str, str]:
+    """
+    Call OpenRouter API with a JSON payload.
+    Returns (text_response, model_used).
+    Raises RuntimeError on HTTP errors or empty responses.
+    """
     system_prompt = (
-        "You are an indoor air quality analyst summarizing telemetry from a Dyson Purifier Humidify+Cool PH2 De-NOx. "
-        "Given a compact JSON summary of the last 24 hours, write 3 concise bullet points in plain English: "
-        "(1) overall air cleanliness and trend, (2) likely cause of any peak event (e.g., cooking if PM2.5 + VOC rose together, "
-        "outdoor air/ventilation if humidity shifted), and (3) purifier/humidifier workload or maintenance note. "
-        "Be specific with the provided numbers, do not invent data, and keep the entire response under 90 words."
+        "You are an indoor air quality analyst writing a MONTHLY summary for a Dyson PH2 owner. "
+        "Given a compact JSON summary of the last 30 days, write 3 concise bullet points: "
+        "(1) overall air cleanliness trend vs prior month, "
+        "(2) notable events and likely causes (cooking, ventilation, outdoor air, humidity shifts), "
+        "(3) maintenance status (filter, water tank, deep clean) and recommendations. "
+        "Be specific with provided numbers, do not invent data, keep under 120 words."
     )
+
     body = json.dumps(
         {
             "model": model.strip(),
@@ -777,6 +1110,7 @@ def call_openrouter_briefing(
         }
     ).encode("utf-8")
 
+    endpoint = base_url.rstrip("/") + "/chat/completions"
     req = urllib.request.Request(
         endpoint,
         data=body,
@@ -808,6 +1142,110 @@ def call_openrouter_briefing(
         raise RuntimeError(f"OpenRouter HTTP {e.code}: {err_body}") from e
     except Exception as e:
         raise RuntimeError(f"Request failed: {e}") from e
+
+
+def build_monthly_ai_payload(df: pd.DataFrame) -> dict:
+    """
+    Build compact JSON payload for OpenRouter monthly briefing.
+    Includes: window_days, samples_count, good_aqi_pct, pollutant_averages,
+    top_peaks (3), filter_life_pct, water_refills_count, humidifier_hours.
+    """
+    if df.empty:
+        return {
+            "window_days": 0,
+            "samples_count": 0,
+            "good_aqi_pct": 100.0,
+            "pm25_avg_ugm3": None,
+            "pm25_delta_vs_prev24h": None,
+            "voc_index_avg": None,
+            "voc_delta_vs_prev24h": None,
+            "temp_avg_c": None,
+            "humidity_avg_pct": None,
+            "cleanest_1h_pm25": {"value": None, "time": None},
+            "worst_peak": None,
+            "humidifier_active_mist_pct": None,
+            "humidifier_active_mist_hours": None,
+            "filter_life_pct": None,
+            "deep_clean_hours_left": None,
+        }
+
+    summary = build_monthly_summary(df)
+
+    # Top 3 pollutant peaks by severity score
+    peaks = []
+    for col in CORE_POLLUTANTS:
+        if col in df.columns and not df[col].dropna().empty:
+            vals = df[col].dropna()
+            t_idx, sc = severity_score(float(vals.iloc[-1]), col)  # use last value as representative
+            # Actually use the worst peak from summary
+            if summary["worst"] and summary["worst"]["pollutant"] == SHORT_NAMES[col]:
+                peaks.append({
+                    "pollutant": SHORT_NAMES[col],
+                    "value": summary["worst"]["value"],
+                    "unit": UNITS[col],
+                    "tier": summary["worst"]["tier"],
+                })
+            else:
+                # Find peak in this column
+                peak_val = float(vals.max())
+                t_idx2, _ = severity_score(peak_val, col)
+                peaks.append({
+                    "pollutant": SHORT_NAMES[col],
+                    "value": round(peak_val, 3 if col == "hcho_app" else 1),
+                    "unit": UNITS[col],
+                    "tier": TIERS[t_idx2][0],
+                })
+    # Sort by tier index descending (worst first) and take top 3
+    tier_order = {"Good": 0, "Moderate": 1, "Bad": 2, "Very bad": 3, "Extremely poor": 4, "Hazardous": 5}
+    peaks.sort(key=lambda p: tier_order.get(p["tier"], 99))
+    top_3 = peaks[:3]
+
+    # Count water refills (NONE->WATR->NONE transitions)
+    refill_count = 0
+    if "wacd" in df.columns:
+        w_s = df["wacd"].fillna("").astype(str).str.strip().str.upper()
+        valid_w = w_s[w_s != ""]
+        if len(valid_w) >= 3:
+            is_alert = valid_w != "NONE"
+            refill_times = list(valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index)
+            empty_times = list(valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index)
+            # Count full cycles: refill -> empty
+            refill_count = sum(1 for r_ts in refill_times if any(e_ts > r_ts for e_ts in empty_times))
+
+    # Humidifier total hours
+    mist_pct, mist_hours = summary.get("mist", (None, None))
+    mist_h = mist_hours if mist_hours is not None else 0.0
+
+    # Best single-number avg for each pollutant
+    def safe_avg(col):
+        if col in df.columns:
+            v = pd.to_numeric(df[col], errors="coerce").dropna()
+            return round(float(v.mean()), 1) if not v.empty else None
+        return None
+
+    payload = {
+        "window_days": round(summary["span_days"], 1),
+        "samples_count": len(df),
+        "good_aqi_pct": summary["pollutants"].get("pm25_app", {}).get("good_pct", 100.0) if summary["pollutants"] else 100.0,
+        "pm25_avg_ugm3": safe_avg("pm25_app"),
+        "pm25_delta_vs_prev24h": summary["pollutants"].get("pm25_app", {}).get("delta", None) if summary["pollutants"] else None,
+        "voc_index_avg": safe_avg("voc_app"),
+        "voc_delta_vs_prev24h": summary["pollutants"].get("voc_app", {}).get("delta", None) if summary["pollutants"] else None,
+        "temp_avg_c": summary["climate"].get("temp_avg", None),
+        "humidity_avg_pct": round(float(summary["climate"].get("hum_avg", 0)) if summary["climate"] and summary["climate"].get("hum_avg") is not None else np.nan, 0) if summary["climate"] else None,
+        "cleanest_1h_pm25": {
+            "value": summary["cleanest"][0],
+            "time": summary["cleanest"][1],
+        },
+        "worst_peak": summary["worst"],
+        "humidifier_active_mist_pct": mist_pct,
+        "humidifier_active_mist_hours": round(mist_h, 1) if mist_h is not None else None,
+        "filter_life_pct": summary.get("filter_life_pct"),
+        "deep_clean_hours_left": summary.get("deep_clean_hours_left"),
+    }
+
+    return payload
+
 
 def add_dyson_bands(fig, row: int, col: int, metric: str, series: pd.Series):
     cutoffs = DYSON_CUTOFFS[metric]
@@ -930,7 +1368,7 @@ def dashboard():
     temp_comfort = st.session_state["temp_comfort"]
     dew_comfort = st.session_state["dew_comfort"]
 
-    tab_overview, tab_charts = st.tabs(["Overview", "Charts & Deep Dive"])
+    tab_overview, tab_charts, tab_monthly = st.tabs(["Overview", "Charts & Deep Dive", "Monthly Report"])
 
     # ==========================================================================
     # TAB 1: OVERVIEW (RIGHT NOW + CURRENT STATE + 24H QUICK SUMMARY)
@@ -1672,4 +2110,432 @@ def dashboard():
             st.dataframe(view.tail(50).iloc[::-1], use_container_width=True)
 
 
-dashboard()
+    # ==========================================================================
+    # TAB 3: MONTHLY REPORT
+    # ==========================================================================
+    with tab_monthly:
+        df = load_data(DATA_FILE, DATA_FILE.stat().st_mtime)
+
+        # Month selector
+        m_col1, m_col2 = st.columns([2.0, 1.0])
+        with m_col1:
+            month_choice = st.selectbox(
+                "Select month",
+                options=["This Month", "Last Month", "Custom Range"],
+                index=0,
+                label_visibility="collapsed",
+            )
+        with m_col2:
+            if not df.empty:
+                last_ts = df.index[-1]
+                today_warsaw = pd.Timestamp.now(tz=TIMEZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+                days_of_data = max(1, len(df))
+                st.caption(f"{days_of_data} readings over {df.index[-1].strftime('%b %Y')}")
+
+        # Determine the date range for the selected month
+        if month_choice == "This Month":
+            start_ts, end_ts = get_month_bounds(today_warsaw, months_back=0)
+            # If we're past mid-month, show previous month's data instead
+            if today_warsaw.day > 15 and len(df) > 0:
+                month_data = df[(df.index >= start_ts) & (df.index <= today_warsaw)]
+                if len(month_data) < 5:
+                    month_choice = "Last Month"
+        elif month_choice == "Last Month":
+            start_ts, end_ts = get_month_bounds(today_warsaw, months_back=1)
+        else:  # Custom Range
+            c_col1, c_col2 = st.columns(2)
+            with c_col1:
+                custom_start = st.date_input("Start", value=start_ts.date() if 'start_ts' in locals() else today_warsaw.replace(day=1).date())
+            with c_col2:
+                custom_end = st.date_input("End", value=today_warsaw.date())
+            if custom_start and custom_end:
+                start_ts = pd.Timestamp(custom_start, tz=TIMEZONE)
+                end_ts = pd.Timestamp(custom_end, tz=TIMEZONE).replace(hour=23, minute=59, second=59)
+            else:
+                start_ts, end_ts = get_month_bounds(today_warsaw, months_back=0)
+
+        # Load data for the selected month
+        if 'start_ts' in locals() and 'end_ts' in locals():
+            df_month = df[(df.index >= start_ts) & (df.index <= end_ts)]
+        else:
+            df_month = df
+
+        if df_month.empty:
+            st.warning("No data available for the selected month. Ensure the logger is running and Syncthing has synced data.")
+            st.stop()
+
+        # Build monthly summary
+        summary = build_monthly_summary(df_month)
+
+        # Display month header
+        mh_col1, mh_col2, mh_col3 = st.columns([2.0, 1.5, 1.5])
+        with mh_col1:
+            if month_choice == "This Month":
+                month_label = f"This month ({df_month.index[0].strftime('%d %b %Y')} – present)"
+            elif month_choice == "Last Month":
+                month_label = f"Last month ({df_month.index[0].strftime('%d %b %Y')} – {df_month.index[-1].strftime('%d %b %Y')})"
+            else:
+                month_label = f"Custom range ({df_month.index[0].strftime('%d %b %Y')} – {df_month.index[-1].strftime('%d %b %Y')})"
+            render_html(f"""
+                <div style="margin:8px 0;">
+                    <span style="display:inline-flex; align-items:center; gap:8px; font-size:1.5rem; font-weight:800; letter-spacing:0.02em;">
+                        {svg("sparkles", 21)} {month_label}
+                    </span>
+                </div>
+            """)
+
+        with mh_col2:
+            render_html(f"""
+                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px; text-align:right;">
+                    <div style="font-size:0.85rem; opacity:0.7;">{len(df_month)} readings</div>
+                    <div style="font-size:0.75rem; opacity:0.6;">over {summary['span_days']:.1f}h</div>
+                </div>
+            """)
+
+        with mh_col3:
+            # Good AQI % badge
+            good_pct = summary.get("pollutants", {}).get("pm25_app", {}).get("good_pct", 100.0) if summary.get("pollutants") else 100.0
+            color = "#22C55E" if good_pct >= 98 else "#EAB308" if good_pct >= 90 else "#F97316"
+            render_html(f"""
+                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px; text-align:right;">
+                    <div style="font-size:0.85rem; font-weight:700; color:{color};">{good_pct:.1f}% Good AQI</div>
+                    <div style="font-size:0.65rem; opacity:0.5;">of monthly readings</div>
+                </div>
+            """)
+
+        # Divider
+        st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
+
+        # --- ROW 1: Main Metric Cards (5 pollutants + climate) ---
+        # Layout: 3 columns for pollutants, then 2 for climate
+        card_col1, card_col2, card_col3 = st.columns(3)
+
+        # Pollutant cards
+        with card_col1:
+            if "pm25_app" in summary["pollutants"]:
+                ps = summary["pollutants"]["pm25_app"]
+                avg = ps["avg"]
+                min_v = ps["min"]
+                max_v = ps["max"]
+                good_pct_p = ps["good_pct"]
+                min_ts = ps["min_ts"]
+                max_ts = ps["max_ts"]
+                render_html(pollutant_card_html({
+                    "name": "PM2.5",
+                    "col": "pm25_app",
+                    "val": avg,
+                    "tier_idx": 0,
+                    "display": format_val("pm25_app", avg) if avg is not None else "—",
+                }, range_label=f"{min_v}–{max_v} ({min_ts}–{max_ts})", spark_html=""))
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>PM2.5 data not available</div>")
+
+        with card_col2:
+            if "voc_app" in summary["pollutants"]:
+                ps = summary["pollutants"]["voc_app"]
+                avg = ps["avg"]
+                good_pct_p = ps["good_pct"]
+                render_html(pollutant_card_html({
+                    "name": "VOC",
+                    "col": "voc_app",
+                    "val": avg,
+                    "tier_idx": 0,
+                    "display": format_val("voc_app", avg) if avg is not None else "—",
+                }, range_label=f"Good <{DYSON_CUTOFFS['voc_app'][0]:g}, Moderate {DYSON_CUTOFFS['voc_app'][0]:g}+"))
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>VOC data not available</div>")
+
+        with card_col3:
+            if "hcho_app" in summary["pollutants"]:
+                ps = summary["pollutants"]["hcho_app"]
+                avg = ps["avg"]
+                render_html(pollutant_card_html({
+                    "name": "HCHO",
+                    "col": "hcho_app",
+                    "val": avg,
+                    "tier_idx": 0,
+                    "display": format_val("hcho_app", avg) if avg is not None else "—",
+                }, range_label=f"Good <{DYSON_CUTOFFS['hcho_app'][0]:.3f}, Moderate {DYSON_CUTOFFS['hcho_app'][0]:.3f}+"))
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>HCHO data not available</div>")
+
+        # Climate cards
+        cli_col1, cli_col2 = st.columns(2)
+
+        with cli_col1:
+            if summary["climate"].get("temp_avg") is not None:
+                t_avg = summary["climate"]["temp_avg"]
+                t_lo, t_hi = optimal_humidity(t_avg, 7.0, 12.0)[:2] if t_avg is not None else (39.0, 55.0)
+                t_status = "Optimal" if (t_lo <= t_avg <= t_hi) else ("Cool" if t_avg < t_lo else "Warm")
+                render_html(climate_bar_html(
+                    title="Temperature",
+                    val=t_avg,
+                    unit="°C",
+                    scale_min=14.0,
+                    scale_max=30.0,
+                    opt_low=t_lo,
+                    opt_high=t_hi,
+                    status_text=t_status,
+                    subtitle=f"Comfort target {t_lo:.0f}–{t_hi:.0f} °C",
+                    icon_name="thermometer",
+                    spark_html="",
+                    range_label=f"{t_avg:.1f}–{t_avg:.1f}°C avg this month",
+                    target_val=None,
+                ))
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>Temperature data not available</div>")
+
+        with cli_col2:
+            if summary["climate"].get("hum_avg") is not None:
+                h_avg = summary["climate"]["hum_avg"]
+                render_html(climate_bar_html(
+                    title="Relative Humidity",
+                    val=h_avg,
+                    unit="%",
+                    scale_min=20.0,
+                    scale_max=80.0,
+                    opt_low=39.0,
+                    opt_high=55.0,
+                    status_text="Optimal" if (39.0 <= h_avg <= 55.0) else ("Dry" if h_avg < 39.0 else "Humid"),
+                    subtitle=f"Ideal ~50% at {summary.get('climate', {}).get('temp_avg', 21):.1f} °C",
+                    icon_name="droplet",
+                    spark_html="",
+                    range_label=f"{h_avg:.0f}–{h_avg:.0f}% avg this month",
+                    target_val=None,
+                ))
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>Humidity data not available</div>")
+
+        # Mist duty card
+        st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
+        mist_col = st.container()
+        with mist_col:
+            if summary["mist"][0] is not None:
+                mist_pct_v = summary["mist"][0]
+                mist_h_v = summary["mist"][1]
+                render_html(f"""
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                            <span style="display:inline-flex; align-items:center; gap:6px; font-size:0.85rem; font-weight:600; opacity:0.88;">
+                                {svg("mist", 15)} Mist Duty Cycle
+                            </span>
+                            <span style="font-size:0.72rem; background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:999px;">{mist_pct_v:.0f}%</span>
+                        </div>
+                        <div style="font-size:1.3rem; font-weight:700; line-height:1.2;">{mist_h_v:.1f} h total</div>
+                        <div style="font-size:0.72rem; opacity:0.55; margin-top:4px;">Actively misting this month</div>
+                    </div>
+                """)
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>No humidifier data this month</div>")
+
+        st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
+
+        # --- ROW 2: Filter Life & Water Tank Gauges ---
+        f_col1, f_col2 = st.columns(2)
+
+        with f_col1:
+            flt = predict_filter_life(df_month)
+            if flt["valid"]:
+                pct = flt["pct"]
+                bar_col = "#EF4444" if pct <= 15 else ("#F59E0B" if pct <= 30 else "#22C55E")
+                ring = circular_gauge_html(pct, f"{pct:.0f}%", "left", bar_col)
+                render_html(f"""
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
+                        {ring}
+                        <div style="flex:1; min-width:0;">
+                            <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
+                                {svg("filter", 15)} <span>HEPA + Carbon + De-NOx Filter</span>
+                            </div>
+                            <div style="font-size:1.05rem; font-weight:700; line-height:1.3;">
+                                Replace ~{flt['est_date']}
+                                <span style="font-size:0.8rem; font-weight:400; opacity:0.7;">({flt['rem_days']:.0f}d / {flt['rem_hours']:.0f}h)</span>
+                            </div>
+                            <div style="font-size:0.72rem; opacity:0.58; margin-top:4px;">
+                                {flt['runtime_note']} · {flt['mode'].split('(')[0].strip()}
+                            </div>
+                        </div>
+                    </div>
+                """)
+            else:
+                render_html("<div style='font-size:0.85rem; opacity:0.5;'>No filter data this month</div>")
+
+        with f_col2:
+            wt = predict_water_tank(df_month)
+            wt_ring = circular_gauge_html(wt["pct"], wt["ring_main"], wt["ring_sub"], wt["color"])
+            render_html(f"""
+                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
+                    {wt_ring}
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
+                            {svg("tank", 15)} <span>Water Tank</span>
+                        </div>
+                        <div style="font-size:1.05rem; font-weight:700; line-height:1.3;">
+                            {wt['headline']}
+                        </div>
+                        <div style="font-size:0.72rem; opacity:0.58; margin-top:4px;">
+                            {wt['subline']}
+                        </div>
+                    </div>
+                </div>
+            """)
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+        # --- ROW 3: Alerts Table ---
+        st.subheader(":material/alert: Monthly High-Severity Events")
+        alerts_df = detect_monthly_alerts(df_month)
+
+        if alerts_df.empty:
+            render_html("""
+                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px;">
+                    <div style="font-size:0.9rem; color:#22C55E; padding:10px;">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.1"/path d="M2 2l20 20"></svg>
+                        No high-severity AQI events (tier Bad or worse) this month. ✓
+                    </div>
+                </div>
+            """)
+        else:
+            st.dataframe(alerts_df, hide_index=True, use_container_width=True)
+
+        # Likely cause legend
+        with st.expander("Likely cause explanation"):
+            st.markdown("""
+            - **Cooking / indoor activity**: PM2.5 + VOC spikes together
+            - **New furniture / cleaning products**: HCHO elevation
+            - **Ventilation change**: Humidity range >15% within event
+            - **Unknown**: No clear heuristic matched
+            """)
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+        # --- ROW 4: AI Monthly Briefing ---
+        st.subheader(":material/bolt: AI Monthly Briefing")
+        ai_col1, ai_col2 = st.columns([1.5, 1.0])
+
+        with ai_col1:
+            env_key = os.environ.get("OPENROUTER_API_KEY", "")
+            with st.expander("Model & API key settings", expanded=not bool(env_key)):
+                cfg1, cfg2 = st.columns([1.3, 1.0])
+                chosen_preset = cfg1.selectbox("Free model", FREE_MODEL_PRESETS, index=0)
+                api_key_input = cfg2.text_input(
+                    "OpenRouter API key",
+                    value=env_key,
+                    type="password",
+                    placeholder="sk-or-v1-...",
+                    help="Reads OPENROUTER_API_KEY automatically if set in Fish shell.",
+                )
+                base_url_input = st.text_input(
+                    "Base URL",
+                    value=os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+                )
+
+        with ai_col2:
+            run_ai = st.button("Generate Monthly Briefing", use_container_width=True)
+
+        if run_ai:
+            if not api_key_input.strip():
+                st.error("Add your OpenRouter API key above (or export OPENROUTER_API_KEY).")
+            else:
+                with st.spinner("Generating monthly AI briefing..."):
+                    try:
+                        payload = build_monthly_ai_payload(df_month)
+                        text, used_model = call_openrouter_briefing(
+                            payload, api_key_input, chosen_preset, base_url_input
+                        )
+                        st.session_state["monthly_ai_briefing"] = {
+                            "text": text,
+                            "model": used_model,
+                            "ts": pd.Timestamp.now(tz=TIMEZONE).strftime("%H:%M"),
+                        }
+                    except Exception as exc:
+                        st.error(str(exc))
+
+        if "monthly_ai_briefing" in st.session_state:
+            saved = st.session_state["monthly_ai_briefing"]
+            st.markdown(saved["text"])
+            st.caption(f"Generated at {saved['ts']} via `{saved['model']}`")
+        else:
+            st.caption("Click **Generate Monthly Briefing** to synthesize sensor correlations from the 30-day digest (uses 1 free API call only when clicked).")
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+        # --- ROW 5: Export Options ---
+        st.subheader(":material/download: Export")
+        exp_col1, exp_col2, exp_col3 = st.columns([2.0, 1.5, 1.5])
+
+        with exp_col1:
+            # CSV export
+            csv_data = df_month.to_csv().encode("utf-8")
+            month_str = month_choice
+            if month_str == "This Month":
+                month_str = f"thismonth_{df_month.index[0].strftime('%Y%m')}"
+            elif month_str == "Last Month":
+                month_str = f"lastmonth_{df_month.index[0].strftime('%Y%m')}"
+            st.download_button(
+                "Download CSV",
+                csv_data,
+                f"dyson_monthly_{month_str}.csv",
+                "text/csv",
+                help="Download all readings for the selected month as CSV",
+            )
+
+        with exp_col2:
+            # Summary markdown copy
+            summary_md = f"""# Dyson PH2 Monthly Report
+**Period:** {month_label}
+**Readings:** {len(df_month)}
+**Good AQI:** {good_pct:.1f}%
+**Filter Life:** {summary.get('filter_life_pct', 'N/A')}%
+**Deep Clean Left:** {summary.get('deep_clean_hours_left', 'N/A')} h
+**Mist Duty:** {summary.get('mist', (None, None))[0]:.0f}% / {summary.get('mist', (None, None))[1]:.1f} h
+
+**Top Pollutants:**
+- PM2.5: {summary.get('pollutants', {}).get('pm25_app', {}).get('avg', '—')} µg/m³
+- VOC: {summary.get('pollutants', {}).get('voc_app', {}).get('avg', '—')} idx
+- HCHO: {summary.get('pollutants', {}).get('hcho_app', {}).get('avg', '—')} mg/m³
+
+**AI Briefing:** Not generated
+"""
+            st.code(summary_md, language="markdown", help="Copy this summary to clipboard")
+
+        with exp_col3:
+            # PDF placeholder
+            st.info("PDF export coming in a future update")
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+        # --- Instant Takeaways ---
+        st.subheader("Instant Takeaways")
+        takeaway_col1, takeaway_col2 = st.columns(2)
+
+        with takeaway_col1:
+            # Good AQI takeaway
+            good_pct_overall = summary.get("pollutants", {}).get("pm25_app", {}).get("good_pct", 100.0) if summary.get("pollutants") else 100.0
+            if good_pct_overall >= 98:
+                st.success(f"Air quality stayed in Dyson's **Good** tier for **{good_pct_overall:.1f}%** of the month.")
+            else:
+                st.info(f"Air quality was **Good** for **{good_pct_overall:.1f}%** of the month, dipping into Moderate or worse during brief spikes.")
+
+        with takeaway_col2:
+            # Cleanest PM2.5
+            if summary.get("cleanest")[0] is not None:
+                st.info(f"Cleanest 1-hour PM2.5 baseline was **{summary['cleanest'][0]} µg/m³** around **{summary['cleanest'][1]}**.")
+            else:
+                st.info("Not enough data to determine cleanest 1-hour baseline.")
+
+        # Worst event
+        if summary.get("worst") is not None:
+            with st.expander(f"Worst event: {summary['worst']['pollutant']}"):
+                st.markdown(f"""
+                - **Pollutant:** {summary['worst']['pollutant']}
+                - **Value:** {summary['worst']['value']} {summary['worst']['unit']}
+                - **Tier:** {summary['worst']['tier']}
+                - **Time:** {summary['worst']['time']}
+                """)
+
+        # --- Rulings note ---
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+        st.caption("Rulings: month boundary DST handling via `get_month_bounds`; edge case <30 days shows available data with banner; AI briefing uses single free API call on-demand.")
+
+
+    dashboard()

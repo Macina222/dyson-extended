@@ -1,0 +1,119 @@
+import csv, json, os, signal, time
+from datetime import datetime, timezone
+import paho.mqtt.client as mqtt
+
+HOME = os.path.expanduser("~")
+CFG = os.path.join(HOME, ".dyson_local.json")
+OUT_DIR = os.path.join(HOME, "storage/shared/DysonData")
+OUT = os.path.join(OUT_DIR, "env.csv")
+INTERVAL = 60  # seconds between readings
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def load_cfg():
+    if os.path.exists(CFG):
+        return json.load(open(CFG))
+    from libdyson_rest import DysonClient
+    host = input("Purifier IP address: ").strip()
+    c = DysonClient(country="PL", culture="en-GB")
+    c.set_auth_token(open(os.path.join(HOME, ".dyson_token")).read().strip())
+    dev = next(d for d in c.get_devices() if d.category.value == "ec")
+    m = dev.connected_configuration.mqtt
+    try:
+        pw = c.decrypt_local_credentials(m.local_broker_credentials, dev.serial_number)
+    except TypeError:
+        pw = c.decrypt_local_credentials(m.local_broker_credentials)
+    c.close()
+    if pw.strip().startswith("{"):
+        j = json.loads(pw)
+        pw = j.get("apPasswordHash") or j.get("password") or pw
+    cfg = {"host": host, "serial": dev.serial_number,
+           "root": m.mqtt_root_topic_level, "pw": pw}
+    with open(CFG, "w") as f:
+        json.dump(cfg, f)
+    os.chmod(CFG, 0o600)
+    return cfg
+
+cfg = load_cfg()
+serial, root = cfg["serial"], cfg["root"]
+os.makedirs(OUT_DIR, exist_ok=True)
+
+STATE_KEYS = ("fpwr", "fnsp", "auto", "hume", "humt", "hflr", "haut", "rect", "msta", "wacd", "cltr")
+COLS = ["timestamp_utc", "temp_c", "humidity_pct", "pm25", "pm10",
+        "pm25_raw", "pm10_raw", "voc", "nox", "hcho", "hcho_raw"] + list(STATE_KEYS)
+state = {}
+last_ts = None
+
+def num(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return ""
+
+def write_row(ts, d):
+    global last_ts
+    if ts == last_ts:
+        return
+    last_ts = ts
+    t = num(d.get("tact"))
+    row = [ts, round(t / 10 - 273.15, 2) if t != "" else "",
+           num(d.get("hact")), num(d.get("pm25")), num(d.get("pm10")),
+           num(d.get("p25r")), num(d.get("p10r")), num(d.get("va10")),
+           num(d.get("noxl")), num(d.get("hcho")), num(d.get("hchr"))]
+    row += [state.get(k, "") for k in STATE_KEYS]
+    new = not os.path.exists(OUT)
+    with open(OUT, "a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(COLS)
+        w.writerow(row)
+    print(ts, "saved", flush=True)
+
+def on_connect(cl, ud, flags, rc, props=None):
+    print(now(), "connected:", rc, flush=True)
+    cl.subscribe(f"{root}/{serial}/status/current")
+    cl.publish(f"{root}/{serial}/command",
+               json.dumps({"msg": "REQUEST-CURRENT-STATE", "time": now()}))
+
+def on_disconnect(cl, ud, flags, rc, props=None):
+    print(now(), "disconnected:", rc, flush=True)
+
+def on_message(cl, ud, msg):
+    try:
+        j = json.loads(msg.payload)
+    except ValueError:
+        return
+    m = j.get("msg")
+    if m == "CURRENT-STATE":
+        state.update(j.get("product-state", {}))
+    elif m == "STATE-CHANGE":
+        for k, v in j.get("product-state", {}).items():
+            state[k] = v[-1] if isinstance(v, list) else v
+    elif m == "ENVIRONMENTAL-CURRENT-SENSOR-DATA":
+        write_row(str(j.get("time", ""))[:19] + "Z", j.get("data", {}))
+
+cl = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv311)
+cl.username_pw_set(serial, cfg["pw"])
+cl.on_connect, cl.on_disconnect, cl.on_message = on_connect, on_disconnect, on_message
+cl.reconnect_delay_set(min_delay=10, max_delay=120)
+
+stop = False
+def handle(*a):
+    global stop
+    stop = True
+signal.signal(signal.SIGTERM, handle)
+signal.signal(signal.SIGINT, handle)
+
+cl.connect_async(cfg["host"], 1883, 60)
+cl.loop_start()
+while not stop:
+    if cl.is_connected():
+        cl.publish(f"{root}/{serial}/command", json.dumps(
+            {"msg": "REQUEST-PRODUCT-ENVIRONMENT-CURRENT-SENSOR-DATA", "time": now()}))
+    for _ in range(INTERVAL):
+        if stop:
+            break
+        time.sleep(1)
+cl.disconnect()
+cl.loop_stop()
