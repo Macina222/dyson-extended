@@ -2,6 +2,7 @@
 
 An end-to-end environmental monitoring, analytics, and predictive maintenance dashboard for the **Dyson Purifier Humidify+Cool Formaldehyde (PH2)**.
 
+## Dashboard screenshots
 ![Podgląd głównego okna Dyson Extended](img/right_now.png)
 ![Podgląd głównego okna Dyson Extended](img/quick_summary.png)
 ![Podgląd głównego okna Dyson Extended](img/deep_dive.png)
