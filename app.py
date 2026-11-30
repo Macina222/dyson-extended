@@ -14,6 +14,22 @@ from plotly.subplots import make_subplots
 
 DATA_FILE = Path.home() / "Dyson" / "env.csv"
 TIMEZONE = "Europe/Warsaw"
+OUTDOOR_LAT = 52.2297
+OUTDOOR_LON = 21.0122
+
+# Approximate Dyson PH2 purified intake/CADR airflow (m³/h) by fan speed 1–10
+DYSON_PH2_FLOW_M3H = {
+    1: 45.0,
+    2: 70.0,
+    3: 100.0,
+    4: 135.0,
+    5: 175.0,
+    6: 215.0,
+    7: 255.0,
+    8: 290.0,
+    9: 325.0,
+    10: 360.0,
+}
 
 METRICS = {
     "pm25_app": "PM2.5 (µg/m³)",
@@ -255,6 +271,105 @@ def optimal_humidity(temp_c, dew_low, dew_high):
     high = np.clip(rh_at_dew_point(temp_c, dew_high), HUM_FLOOR, HUM_CEIL)
     mid = np.clip(rh_at_dew_point(temp_c, (dew_low + dew_high) / 2), HUM_FLOOR, HUM_CEIL)
     return low, mid, high
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_outdoor_warsaw() -> dict | None:
+    """Fetch current outdoor PM2.5, PM10, temperature, humidity, and dew point for Warsaw via Open-Meteo."""
+    aq_url = (
+        f"https://air-quality-api.open-meteo.com/v1/air-quality"
+        f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+        f"&current=pm2_5,pm10&timezone=Europe%2FWarsaw"
+    )
+    wx_url = (
+        f"https://api.open-meteo.com/v1/forecast"
+        f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+        f"&current=temperature_2m,relative_humidity_2m,dew_point_2m&timezone=Europe%2FWarsaw"
+    )
+    try:
+        with urllib.request.urlopen(aq_url, timeout=4) as r:
+            aq_cur = json.loads(r.read().decode("utf-8")).get("current", {})
+        with urllib.request.urlopen(wx_url, timeout=4) as r:
+            wx_cur = json.loads(r.read().decode("utf-8")).get("current", {})
+        return {
+            "pm25": float(aq_cur["pm2_5"]) if aq_cur.get("pm2_5") is not None else None,
+            "pm10": float(aq_cur["pm10"]) if aq_cur.get("pm10") is not None else None,
+            "temp_c": float(wx_cur["temperature_2m"]) if wx_cur.get("temperature_2m") is not None else None,
+            "humidity_pct": float(wx_cur["relative_humidity_2m"]) if wx_cur.get("relative_humidity_2m") is not None else None,
+            "dew_point_c": float(wx_cur["dew_point_2m"]) if wx_cur.get("dew_point_2m") is not None else None,
+        }
+    except Exception:
+        return None
+
+
+def evaluate_ventilation(
+    indoor_pm25: float | None,
+    outdoor: dict | None,
+    dew_comfort: tuple[float, float],
+) -> dict:
+    """Compare indoor vs outdoor PM2.5 and dew point to produce a ventilation decision."""
+    if not outdoor or outdoor.get("pm25") is None or indoor_pm25 is None or pd.isna(indoor_pm25):
+        return {
+            "label": "Outdoor unavailable",
+            "color": "#94A3B8",
+            "reason": "Open-Meteo unreachable or indoor PM2.5 missing",
+            "pm25_delta": None,
+        }
+
+    out_pm25 = outdoor["pm25"]
+    delta = indoor_pm25 - out_pm25  # positive => outdoor is cleaner
+    dp = outdoor.get("dew_point_c")
+
+    if out_pm25 > max(indoor_pm25, 15.0):
+        return {
+            "label": "Keep closed (recirculate)",
+            "color": "#EF4444",
+            "reason": f"Outdoor PM2.5 is higher ({out_pm25:.0f} vs {indoor_pm25:.0f} µg/m³)",
+            "pm25_delta": delta,
+        }
+
+    if out_pm25 < indoor_pm25 or out_pm25 <= 12.0:
+        if dp is not None and (dp < dew_comfort[0] - 4.0 or dp > dew_comfort[1] + 2.0):
+            return {
+                "label": "Brief airing OK",
+                "color": "#F59E0B",
+                "reason": f"Cleaner air outside, but dew point ({dp:.1f} °C) shifts humidity",
+                "pm25_delta": delta,
+            }
+        return {
+            "label": "Ventilation recommended",
+            "color": "#22C55E",
+            "reason": f"Outdoor air is cleaner ({out_pm25:.0f} vs {indoor_pm25:.0f} µg/m³)",
+            "pm25_delta": delta,
+        }
+
+    return {
+        "label": "Keep closed (recirculate)",
+        "color": "#F59E0B",
+        "reason": f"Indoor air is cleaner ({indoor_pm25:.0f} vs {out_pm25:.0f} µg/m³)",
+        "pm25_delta": delta,
+    }
+
+
+def estimate_ach(pwr: str, fnsp: str, room_volume_m3: float) -> tuple[str, str]:
+    """Estimate Air Changes per Hour (ACH) and full-exchange time from fan speed and room volume."""
+    if str(pwr).upper() != "ON":
+        return "0.0 ACH", "Purifier standby (OFF)"
+    vol = max(float(room_volume_m3), 1.0)
+    fnsp_clean = str(fnsp).strip().upper()
+    if fnsp_clean == "AUTO":
+        lo = DYSON_PH2_FLOW_M3H[1] / vol
+        hi = DYSON_PH2_FLOW_M3H[10] / vol
+        return f"{lo:.1f}–{hi:.1f} ACH", f"AUTO speed · {vol:.0f} m³ room"
+    try:
+        speed = int(float(fnsp_clean))
+    except ValueError:
+        return "—", "Speed unknown"
+    speed = max(1, min(10, speed))
+    flow = DYSON_PH2_FLOW_M3H[speed]
+    ach = flow / vol
+    exch_min = 60.0 / ach
+    return f"{ach:.1f} ACH", f"{flow:.0f} m³/h · ~{exch_min:.0f} min/exchange"
 
 
 def classify_series(series: pd.Series, col: str) -> pd.Series:
@@ -817,6 +932,28 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
             f"Humidifier actively misted **{mist_pct:.0f}%** of the time (**~{mist_hours} h** total) to hold indoor humidity near **{hum_avg:.0f}%**."
         )
 
+    # Spikes in last 24h (with recovery time & decay rate) for AI briefing
+    spikes_24h = []
+    for sp_col, sp_label, sp_unit in [
+        ("pm25_app", "PM2.5", "µg/m³"),
+        ("voc_app", "VOC", "idx"),
+    ]:
+        if sp_col in d24.columns and d24[sp_col].notna().any():
+            sp_df = detect_spikes(d24, sp_col, threshold=float(DYSON_CUTOFFS[sp_col][0]))
+            if not sp_df.empty:
+                for _, row in sp_df.sort_values("Peak value", ascending=False).head(2).iterrows():
+                    spikes_24h.append(
+                        {
+                            "pollutant": sp_label,
+                            "unit": sp_unit,
+                            "peak_time": row["Peak time"],
+                            "peak_val": row["Peak value"],
+                            "recovery_min": row["Cleanup from peak (min)"],
+                            "decay_rate_per_min": row["Decay rate (/min)"],
+                            "fan_at_peak": row["Fan at peak"],
+                        }
+                    )
+
     ai_payload = {
         "window_hours": round(span_hours, 1),
         "samples_count": len(d24),
@@ -829,6 +966,7 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
         "humidity_avg_pct": hum_avg,
         "cleanest_1h_pm25": {"value": cleanest_val, "time": cleanest_at},
         "worst_peak": worst_info,
+        "spikes_24h": spikes_24h,
         "humidifier_active_mist_pct": mist_pct,
         "humidifier_active_mist_hours": mist_hours,
         "filter_life_pct": int(df["hflr"].dropna().iloc[-1]) if "hflr" in df.columns and df["hflr"].notna().any() else None,
@@ -1024,11 +1162,11 @@ def call_openrouter_briefing(payload: dict, api_key: str, model: str, base_url: 
     Raises RuntimeError on HTTP errors or empty responses.
     """
     system_prompt = (
-        "You are an indoor air quality analyst writing a MONTHLY summary for a Dyson PH2 owner. "
-        "Given a compact JSON summary of the last 30 days, write 3 concise bullet points: "
-        "(1) overall air cleanliness trend vs prior month, "
-        "(2) notable events and likely causes (cooking, ventilation, outdoor air, humidity shifts), "
-        "(3) maintenance status (filter, water tank, deep clean) and recommendations. "
+        "You are an indoor air quality analyst writing a 24-HOUR digest for a Dyson PH2 owner. "
+        "Given a compact JSON summary of the last 24 hours, write 3 concise bullet points: "
+        "(1) overall air cleanliness trend vs prior 24h, "
+        "(2) notable spikes, recovery time (minutes from peak to baseline), and decay rate if present in spikes_24h, "
+        "(3) humidifier / maintenance status and actionable advice. "
         "Be specific with provided numbers, do not invent data, keep under 120 words."
     )
 
@@ -1267,8 +1405,12 @@ def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFram
             continue
         start_ts, end_ts, peak_ts = seg.index[0], seg.index[-1], seg.idxmax()
         peak_val = float(seg.max())
+        end_val = float(seg.iloc[-1])
+        is_ongoing = end_ts == s.index[-1]
         dur_min = int(round((end_ts - start_ts).total_seconds() / 60)) + 1
-        cleanup_min = int(round((end_ts - peak_ts).total_seconds() / 60)) + 1
+        recovery_min = max(1, int(round((end_ts - peak_ts).total_seconds() / 60)))
+        cleanup_display: int | str = "Ongoing" if is_ongoing else recovery_min
+        decay_rate = None if is_ongoing else round((peak_val - end_val) / recovery_min, 2)
         nearest_idx = int(np.abs(view.index - peak_ts).argmin())
         fan_mode = fmt_raw(view.iloc[nearest_idx].get("fnsp")) if len(view) > 0 else "—"
 
@@ -1277,9 +1419,10 @@ def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFram
                 "Start": start_ts.strftime("%d %b %H:%M"),
                 "Peak time": peak_ts.strftime("%d %b %H:%M"),
                 "Peak value": round(peak_val, 3 if col == "hcho_app" else 1),
-                "Cleared at": end_ts.strftime("%d %b %H:%M"),
+                "Cleared at": "Ongoing" if is_ongoing else end_ts.strftime("%d %b %H:%M"),
                 "Duration (min)": dur_min,
-                "Cleanup from peak (min)": cleanup_min,
+                "Cleanup from peak (min)": cleanup_display,
+                "Decay rate (/min)": decay_rate,
                 "Fan at peak": fan_mode,
             }
         )
@@ -1299,6 +1442,8 @@ def dashboard():
         st.session_state["temp_comfort"] = (19.0, 24.0)
     if "dew_comfort" not in st.session_state:
         st.session_state["dew_comfort"] = (7.0, 12.0)
+    if "room_volume_m3" not in st.session_state:
+        st.session_state["room_volume_m3"] = 45.0
 
     temp_comfort = st.session_state["temp_comfort"]
     dew_comfort = st.session_state["dew_comfort"]
@@ -1542,18 +1687,74 @@ def dashboard():
                     )
                 )
 
+        # --- OUTDOOR VS INDOOR ("ZA OKNEM") ---
+        outdoor = fetch_outdoor_warsaw()
+        in_pm25 = float(last.get("pm25_app")) if pd.notna(last.get("pm25_app")) else None
+        vent = evaluate_ventilation(in_pm25, outdoor, dew_comfort)
+        if outdoor and outdoor.get("pm25") is not None:
+            out_pm25_s = f"{outdoor['pm25']:.0f} µg/m³"
+            out_pm10_s = f"{outdoor['pm10']:.0f} µg/m³" if outdoor.get("pm10") is not None else "—"
+            out_t_s = f"{outdoor['temp_c']:.1f}°C" if outdoor.get("temp_c") is not None else "—"
+            out_h_s = f"{outdoor['humidity_pct']:.0f}%" if outdoor.get("humidity_pct") is not None else "—"
+            delta_s = (
+                f"ΔPM2.5 {vent['pm25_delta']:+.0f} µg/m³"
+                if vent["pm25_delta"] is not None
+                else ""
+            )
+            render_html(
+                f"""
+                <div style="margin-top:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:4px solid {vent['color']}; border-radius:12px; padding:12px 16px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+                    <div>
+                        <div style="font-size:0.78rem; font-weight:600; opacity:0.72; margin-bottom:2px;">
+                            OUTDOOR (WARSAW · OPEN-METEO)
+                        </div>
+                        <div style="font-size:0.95rem; font-weight:600;">
+                            PM2.5: <b>{out_pm25_s}</b> · PM10: <b>{out_pm10_s}</b> · {out_t_s} / {out_h_s}
+                            <span style="opacity:0.65; font-weight:400; margin-left:6px;">{delta_s}</span>
+                        </div>
+                    </div>
+                    <div style="text-align:right;">
+                        <span style="display:inline-block; background:{vent['color']}22; color:{vent['color']}; border:1px solid {vent['color']}66; padding:3px 10px; border-radius:999px; font-size:0.8rem; font-weight:700;">
+                            {vent['label']}
+                        </span>
+                        <div style="font-size:0.72rem; opacity:0.65; margin-top:4px;">{vent['reason']}</div>
+                    </div>
+                </div>
+                """
+            )
+        else:
+            render_html(
+                """
+                <div style="margin-top:10px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:12px; padding:10px 14px; font-size:0.8rem; opacity:0.6;">
+                    Outdoor (Warsaw · Open-Meteo): unavailable (offline or timed out)
+                </div>
+                """
+            )
+
         st.divider()
 
         # --- CURRENT STATE ---
-        render_html(
-            f"""
-            <div style="margin-bottom:10px;">
-                <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.45rem; font-weight:800; letter-spacing:0.02em;">
-                    {svg("sliders", 19)} CURRENT STATE
-                </span>
-            </div>
-            """
-        )
+        cs_hdr_l, cs_hdr_r = st.columns([3.0, 1.0], vertical_alignment="center")
+        with cs_hdr_l:
+            render_html(
+                f"""
+                <div style="margin-bottom:6px;">
+                    <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.45rem; font-weight:800; letter-spacing:0.02em;">
+                        {svg("sliders", 19)} CURRENT STATE
+                    </span>
+                </div>
+                """
+            )
+        with cs_hdr_r:
+            room_vol = st.number_input(
+                "Room volume (m³)",
+                min_value=10.0,
+                max_value=250.0,
+                value=float(st.session_state["room_volume_m3"]),
+                step=5.0,
+                key="room_vol_input",
+            )
+            st.session_state["room_volume_m3"] = room_vol
 
         pwr = fmt_raw(last.get("fpwr"))
         fnsp = fmt_raw(last.get("fnsp"))
@@ -1561,11 +1762,13 @@ def dashboard():
         hume_on = str(last.get("hume", "")).upper() == "HUMD"
         msta_on = str(last.get("msta", "")).upper() == "HUMD"
         haut_on = str(last.get("haut", "")).upper() == "ON"
+        ach_val, ach_sub = estimate_ach(pwr, fnsp, room_vol)
 
-        st_cols = st.columns(4)
+        st_cols = st.columns(5)
         state_cards = [
             ("power", "Power", pwr, f"Auto purify: {auto_m}"),
             ("fan", "Fan speed", fnsp, "1–10 or AUTO"),
+            ("pulse", "Air changes", ach_val, ach_sub),
             ("mist", "Humidifier", "ON" if hume_on else "OFF", f"Mist active: {'YES' if msta_on else 'NO'}"),
             (
                 "target",
