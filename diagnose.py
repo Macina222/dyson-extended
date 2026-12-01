@@ -229,6 +229,48 @@ def check_collector_api(host: str, port: int) -> tuple[dict, dict | None]:
     }, payload
 
 
+def check_collector_power(api_payload: dict | None) -> dict:
+    """Collector phone battery/charger state, as reported by api.py (Termux:API)."""
+    name = "Collector Battery"
+    if api_payload is None:
+        return {"name": name, "status": "SKIP", "detail": "Skipped (collector API unreachable)", "fix": None}
+    bat = api_payload.get("collector")
+    if bat is None:
+        return {
+            "name": name,
+            "status": "WARN",
+            "detail": "Collector API does not report battery yet",
+            "fix": "Deploy the new api.py: ./deploy.sh",
+        }
+    if bat.get("error"):
+        return {
+            "name": name,
+            "status": "WARN",
+            "detail": bat["error"],
+            "fix": "Install the Termux:API app (same store as Termux) and run `pkg install termux-api` in Termux.",
+        }
+    pct = bat.get("battery_pct")
+    plugged = bool(bat.get("plugged"))
+    temp = bat.get("temperature_c")
+    temp_s = f" · {temp:.0f} °C" if isinstance(temp, (int, float)) else ""
+    if plugged:
+        detail = f"{pct}% · charging via {bat.get('plugged_raw', '?')} ({str(bat.get('status', '')).lower()}){temp_s}"
+    else:
+        detail = f"{pct}% · UNPLUGGED ({str(bat.get('status', '')).lower()}){temp_s}"
+
+    if isinstance(temp, (int, float)) and temp >= 45:
+        return {"name": name, "status": "WARN", "detail": detail + " — running hot", "fix": "Move the phone somewhere cooler / out of direct sun."}
+    if not isinstance(pct, (int, float)):
+        return {"name": name, "status": "WARN", "detail": detail, "fix": None}
+    if not plugged and pct < 20:
+        return {"name": name, "status": "FAIL", "detail": detail + " — collector will die soon", "fix": "Plug the collector phone into its charger now."}
+    if not plugged:
+        return {"name": name, "status": "WARN", "detail": detail, "fix": "Plug the collector phone into its charger."}
+    if pct < 20:
+        return {"name": name, "status": "WARN", "detail": detail + " — charging too slowly?", "fix": "Check the cable/charger (use a ≥ 1 A adapter)."}
+    return {"name": name, "status": "OK", "detail": detail, "fix": None}
+
+
 def check_termux_ssh(host: str, port: int, ssh_user: str | None) -> dict:
     if not port_open(host, port, timeout=2.0):
         return {
@@ -391,11 +433,13 @@ def main():
         results.append(check_tailscale_ping(target))
         api_res, api_payload = check_collector_api(target, API_PORT)
         results.append(api_res)
+        results.append(check_collector_power(api_payload))
         results.append(check_termux_ssh(target, SSH_PORT, args.ssh_user))
     else:
         api_payload = None
         results.append({"name": "Tailscale Ping", "status": "SKIP", "detail": "Skipped (Tailscale peer offline)", "fix": None})
         results.append({"name": "Collector API (:8000)", "status": "SKIP", "detail": "Skipped (Tailscale peer offline)", "fix": None})
+        results.append({"name": "Collector Battery", "status": "SKIP", "detail": "Skipped (Tailscale peer offline)", "fix": None})
         results.append({"name": "Termux Remote SSH", "status": "SKIP", "detail": "Skipped (Tailscale peer offline)", "fix": None})
 
     results.append(check_local_sync(LOCAL_CSV, api_payload))

@@ -1,3 +1,4 @@
+import hashlib
 import html as html_lib
 import json
 import math
@@ -148,10 +149,47 @@ DEFAULT_SETTINGS = {
     "thr_pm10_app": 45.0,
     "thr_voc_app": 4.0,
     "thr_nox_app": 4.0,
-    "thr_hcho_app": 0.098,
+    "thr_hcho_app": 0.100,
+    "hum_band": (HUM_FLOOR, HUM_CEIL),
+    "outdoor_lat": OUTDOOR_LAT,
+    "outdoor_lon": OUTDOOR_LON,
     "ai_model": FREE_MODEL_PRESETS[0],
     "ai_base_url": os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+    # Push notifications (collector/notify.py on the phone; config is pushed over SSH)
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_topic": "",
+    "notify_quiet_start": 23,
+    "notify_quiet_end": 7,
+    "notify_recovery": False,
+    "notify_indoor_pm25": True,
+    "notify_indoor_voc": True,
+    "notify_indoor_hcho": True,
+    "notify_water_tank": True,
+    "notify_filter": True,
+    "notify_collector_power": True,
+    "notify_collector_stale": True,
+    "notify_forecast_storm": True,
+    "notify_forecast_gusts": True,
+    "notify_forecast_smog": True,
+    "notify_forecast_airing": True,
+    "notify_pushed_hash": "",  # hash of the config last pushed to the phone (not a widget)
 }
+
+COLLECTOR_SSH = "xperia-collector"  # same SSH alias deploy.sh uses
+NOTIFY_RULES = [
+    # (settings key suffix, label, group)
+    ("indoor_pm25", "PM2.5 above threshold (10+ min)", "Indoor air"),
+    ("indoor_voc", "VOC above threshold (10+ min)", "Indoor air"),
+    ("indoor_hcho", "HCHO above threshold (10+ min)", "Indoor air"),
+    ("water_tank", "Water tank empty", "Purifier"),
+    ("filter", "Filter ≤ 10%", "Purifier"),
+    ("collector_power", "Collector phone unplugged / battery low", "Collector"),
+    ("collector_stale", "No data from purifier (15+ min)", "Collector"),
+    ("forecast_storm", "Thunderstorm within 2 h", "Forecast"),
+    ("forecast_gusts", "Gusts ≥ 50 km/h within 2 h", "Forecast"),
+    ("forecast_smog", "Outdoor smog rising within 3 h", "Forecast"),
+    ("forecast_airing", "Good airing window (max 1×/day)", "Forecast"),
+]
 
 
 # The OpenRouter key lives in the project's .env (gitignored), not in settings.json.
@@ -192,6 +230,26 @@ def write_env_value(key: str, value: str) -> None:
     tmp.replace(ENV_FILE)
 
 
+def alert_thresholds() -> dict[str, float]:
+    """User-editable alert limits (Settings) shared by spikes, the weekly report and WHO/Strict bands."""
+    return {
+        col: float(st.session_state.get(f"cfg_thr_{col}", DEFAULT_SETTINGS[f"thr_{col}"]))
+        for col in STRICT_THRESHOLDS
+    }
+
+
+def strict_rule(col: str) -> tuple[str, float, str]:
+    kind, default, label = STRICT_THRESHOLDS[col]
+    limit = alert_thresholds()[col]
+    if not math.isclose(limit, default):
+        label = f"Custom limit: {limit:g} {UNITS[col]}"
+    return kind, limit, label
+
+
+def hum_band() -> tuple[float, float]:
+    return _coerce_setting("hum_band", st.session_state.get("cfg_hum_band"), (HUM_FLOOR, HUM_CEIL))
+
+
 def effective_api_key() -> str:
     """Key typed in Settings (= .env) first, then the shell environment."""
     return st.session_state.get("cfg_ai_api_key", "").strip() or os.environ.get(API_KEY_VAR, "")
@@ -200,6 +258,10 @@ def effective_api_key() -> str:
 def _coerce_setting(name: str, raw, default):
     """Validate one stored value against its default's type; fall back to the default."""
     try:
+        if isinstance(default, bool):
+            return raw if isinstance(raw, bool) else default
+        if isinstance(default, int):
+            return int(raw)
         if isinstance(default, tuple):
             lo, hi = (float(v) for v in raw)
             return (min(lo, hi), max(lo, hi))
@@ -235,24 +297,45 @@ def save_settings(values: dict) -> None:
 
 
 def init_settings_state() -> None:
-    """Seed widget keys (cfg_*) from disk once per browser session."""
-    if st.session_state.get("cfg_loaded"):
+    """Seed widget keys (cfg_*) from disk once per browser session, and repair them on every run.
+
+    The repair pass matters for sessions that were open before a new setting was added (or that
+    hold a value of the wrong shape): a slider created without a seeded tuple would silently
+    become a single-value slider.
+    """
+    if not st.session_state.get("cfg_loaded"):
+        values = load_settings()
+        for k, v in values.items():
+            st.session_state[f"cfg_{k}"] = v
+        st.session_state["cfg_saved"] = dict(values)
+        env_key = read_env_file().get(API_KEY_VAR, "")
+        st.session_state["cfg_ai_api_key"] = env_key
+        st.session_state["cfg_env_key_saved"] = env_key
+        st.session_state["cfg_loaded"] = True
         return
-    values = load_settings()
-    for k, v in values.items():
-        st.session_state[f"cfg_{k}"] = v
-    st.session_state["cfg_saved"] = dict(values)
-    env_key = read_env_file().get(API_KEY_VAR, "")
-    st.session_state["cfg_ai_api_key"] = env_key
-    st.session_state["cfg_env_key_saved"] = env_key
-    st.session_state["cfg_loaded"] = True
+
+    stored = None
+    for k, d in DEFAULT_SETTINGS.items():
+        key = f"cfg_{k}"
+        cur = st.session_state.get(key)
+        if isinstance(d, tuple):
+            valid = isinstance(cur, (list, tuple)) and len(cur) == 2
+        else:
+            valid = cur is not None and _coerce_setting(k, cur, d) == cur
+        if valid:
+            continue
+        if stored is None:
+            stored = load_settings()
+        st.session_state[key] = stored[k]
+    st.session_state.setdefault("cfg_ai_api_key", read_env_file().get(API_KEY_VAR, ""))
+    st.session_state.setdefault("cfg_env_key_saved", st.session_state["cfg_ai_api_key"])
 
 
 def current_settings() -> dict:
     out = {}
     for k, d in DEFAULT_SETTINGS.items():
-        v = st.session_state.get(f"cfg_{k}", d)
-        out[k] = d if v is None else (tuple(v) if isinstance(d, tuple) else v)
+        v = st.session_state.get(f"cfg_{k}")
+        out[k] = d if v is None else _coerce_setting(k, v, d)
     return out
 
 
@@ -537,9 +620,10 @@ def rh_at_dew_point(temp_c, dew_c):
 
 
 def optimal_humidity(temp_c, dew_low, dew_high):
-    low = np.clip(rh_at_dew_point(temp_c, dew_low), HUM_FLOOR, HUM_CEIL)
-    high = np.clip(rh_at_dew_point(temp_c, dew_high), HUM_FLOOR, HUM_CEIL)
-    mid = np.clip(rh_at_dew_point(temp_c, (dew_low + dew_high) / 2), HUM_FLOOR, HUM_CEIL)
+    h_lo, h_hi = hum_band()
+    low = np.clip(rh_at_dew_point(temp_c, dew_low), h_lo, h_hi)
+    high = np.clip(rh_at_dew_point(temp_c, dew_high), h_lo, h_hi)
+    mid = np.clip(rh_at_dew_point(temp_c, (dew_low + dew_high) / 2), h_lo, h_hi)
     return low, mid, high
 
 
@@ -678,12 +762,12 @@ def _fetch_gios_nearest_pm(lat: float, lon: float) -> dict:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_outdoor_warsaw() -> dict | None:
+def fetch_outdoor_warsaw(lat: float = OUTDOOR_LAT, lon: float = OUTDOOR_LON) -> dict | None:
     """Outdoor PM2.5/PM10 from the nearest GIOŚ station (Open-Meteo model as fallback) + Open-Meteo weather."""
     wx_cur = {}
     wx_url = (
         f"https://api.open-meteo.com/v1/forecast"
-        f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+        f"?latitude={lat}&longitude={lon}"
         f"&current=temperature_2m,relative_humidity_2m,dew_point_2m&timezone=Europe%2FWarsaw"
     )
     try:
@@ -694,7 +778,7 @@ def fetch_outdoor_warsaw() -> dict | None:
 
     pm25, pm10, station_name, station_km, measured_at = None, None, None, None, None
     try:
-        gios = _fetch_gios_nearest_pm(OUTDOOR_LAT, OUTDOOR_LON)
+        gios = _fetch_gios_nearest_pm(lat, lon)
         pm25, pm10 = gios["pm25"], gios["pm10"]
         station_name, station_km, measured_at = gios["station_name"], gios["station_km"], gios["measured_at"]
     except Exception:
@@ -704,7 +788,7 @@ def fetch_outdoor_warsaw() -> dict | None:
     if pm25 is None and pm10 is None:
         aq_url = (
             f"https://air-quality-api.open-meteo.com/v1/air-quality"
-            f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+            f"?latitude={lat}&longitude={lon}"
             f"&current=pm2_5,pm10&timezone=Europe%2FWarsaw"
         )
         try:
@@ -731,15 +815,248 @@ def fetch_outdoor_warsaw() -> dict | None:
     }
 
 
+WMO_LABELS = {
+    0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Rime fog",
+    51: "Drizzle", 53: "Drizzle", 55: "Drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle",
+    61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain",
+    71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains",
+    80: "Showers", 81: "Showers", 82: "Heavy showers", 85: "Snow showers", 86: "Snow showers",
+    95: "Thunderstorm", 96: "Storm + hail", 99: "Storm + hail",
+}
+OUTLOOK_HOURS = 12
+OUTLOOK_GUST_KMH = 50.0      # gusts at/above this → keep windows shut
+OUTLOOK_WET_PROB = 60.0      # precipitation probability (%) treated as "it will rain"
+OUTLOOK_NIGHT = range(0, 7)  # don't suggest airing at 00–06 unless nothing else qualifies
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
-def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> tuple[pd.Series, str]:
+def fetch_outdoor_forecast(lat: float, lon: float, hours: int = OUTLOOK_HOURS) -> pd.DataFrame:
+    """Hourly Open-Meteo weather + CAMS PM forecast from the current hour on (Warsaw tz index)."""
+    base = f"latitude={lat}&longitude={lon}&forecast_hours={hours + 1}&timezone=Europe%2FWarsaw"
+    wx_vars = (
+        "temperature_2m,relative_humidity_2m,dew_point_2m,precipitation_probability,"
+        "precipitation,weather_code,wind_speed_10m,wind_gusts_10m"
+    )
+    frames = []
+    for url in (
+        f"https://api.open-meteo.com/v1/forecast?{base}&hourly={wx_vars}",
+        f"https://air-quality-api.open-meteo.com/v1/air-quality?{base}&hourly=pm2_5,pm10",
+    ):
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                hourly = json.loads(r.read().decode("utf-8")).get("hourly", {})
+            times = hourly.pop("time", [])
+            if times:
+                frames.append(pd.DataFrame(hourly, index=pd.to_datetime(times)))
+        except Exception:
+            continue
+    if not frames:
+        return pd.DataFrame()
+    fc = pd.concat(frames, axis=1)
+    fc.index = fc.index.tz_localize(TIMEZONE, nonexistent="shift_forward", ambiguous="NaT")
+    return fc[fc.index.notna()].astype(float)
+
+
+def build_outdoor_outlook(
+    fc: pd.DataFrame,
+    outdoor: dict | None,
+    indoor_pm25: float | None,
+    dew_comfort: tuple[float, float],
+    pm_limit: float,
+) -> dict | None:
+    """Turn the hourly forecast into: calibrated PM2.5 per hour, a best airing window and short insights."""
+    if fc.empty or "pm2_5" not in fc:
+        return None
+    fc = fc.copy()
+
+    # CAMS is a ~10 km model; scale it so the current hour matches the measured GIOŚ value.
+    factor = None
+    model_now = fc["pm2_5"].iloc[0]
+    if outdoor and outdoor.get("source") == "gios" and outdoor.get("pm25") and model_now and model_now > 0:
+        factor = float(np.clip(outdoor["pm25"] / model_now, 0.5, 2.0))
+    fc["pm25"] = fc["pm2_5"] * (factor or 1.0)
+
+    code = fc.get("weather_code", pd.Series(np.nan, index=fc.index))
+    gust = fc.get("wind_gusts_10m", pd.Series(np.nan, index=fc.index))
+    wind = fc.get("wind_speed_10m", pd.Series(np.nan, index=fc.index))
+    pprob = fc.get("precipitation_probability", pd.Series(np.nan, index=fc.index)).fillna(0)
+    precip = fc.get("precipitation", pd.Series(np.nan, index=fc.index)).fillna(0)
+    temp = fc.get("temperature_2m", pd.Series(np.nan, index=fc.index))
+    stormy = code >= 95
+    windy = gust >= OUTLOOK_GUST_KMH
+    wet = (pprob >= OUTLOOK_WET_PROB) | (precip >= 0.5)
+    fc["blocked"] = stormy | windy | wet
+
+    def hhmm(ts) -> str:
+        return "now" if ts == fc.index[0] else ts.strftime("%H:%M")
+
+    insights: list[tuple[str, str]] = []
+    if stormy.any():
+        t = stormy.idxmax()
+        insights.append(("danger", f"Thunderstorm expected around <b>{hhmm(t)}</b> — close windows beforehand."))
+    if (windy & ~stormy).any():
+        t = gust[~stormy].idxmax()
+        insights.append(("warn", f"Gusts up to <b>{gust.max():.0f} km/h</b> around {hhmm(t)} — keep windows shut or tilted."))
+    wet_only = wet & ~stormy
+    if wet_only.any():
+        t = wet_only.idxmax()
+        lbl = WMO_LABELS.get(int(code.loc[t]), "Precipitation") if pd.notna(code.loc[t]) else "Precipitation"
+        dry_after = (~wet).loc[t:]
+        dry_after = dry_after[dry_after]
+        tail = f", dry again ~{hhmm(dry_after.index[0])}" if not dry_after.empty else ""
+        insights.append(("info", f"{lbl} from ~<b>{hhmm(t)}</b>{tail} — rain washes particles out; airing right after is usually cleaner."))
+
+    pm = fc["pm25"]
+    now_pm, ahead = pm.iloc[0], pm.iloc[1:]
+    if not ahead.empty and pd.notna(now_pm):
+        peak_t, peak = ahead.idxmax(), ahead.max()
+        low_t, low = ahead.idxmin(), ahead.min()
+        if peak >= max(now_pm * 1.3, pm_limit) and peak - now_pm >= 5:
+            tip = "air now if you need to, then keep closed" if now_pm <= pm_limit else "keep windows closed"
+            insights.append(("warn", f"PM2.5 rising to ~<b>{peak:.0f} µg/m³</b> by {hhmm(peak_t)} — {tip}."))
+        elif now_pm > pm_limit and low <= pm_limit:
+            clear_t = ahead[ahead <= pm_limit].index[0]
+            insights.append(("good", f"Air should clear: PM2.5 below {pm_limit:g} µg/m³ from ~<b>{hhmm(clear_t)}</b>."))
+        elif now_pm > pm_limit:
+            insights.append(("warn", f"PM2.5 stays above {pm_limit:g} µg/m³ all {OUTLOOK_HOURS} h (lowest ~{low:.0f} at {hhmm(low_t)})."))
+        elif peak <= pm_limit:
+            insights.append(("good", f"Clean air outside for the next {OUTLOOK_HOURS} h (PM2.5 ≤ {peak:.0f} µg/m³)."))
+
+    first6 = fc.iloc[:7]
+    if (
+        wind.iloc[:7].mean() < 7.0
+        and temp.iloc[0] < 10.0
+        and first6.index[0].hour >= 15
+        and now_pm >= 0.6 * pm_limit
+    ):
+        insights.append(("info", "Calm, cold evening — heating smog tends to accumulate overnight."))
+
+    # Best airing window: cleanest unblocked hour, preferring daytime, extended to neighbours within +3 µg/m³.
+    cand = fc[~fc["blocked"] & pm.notna()]
+    day = cand[~cand.index.hour.isin(OUTLOOK_NIGHT)]
+    pool = day if not day.empty else cand
+    best = None
+    if not pool.empty:
+        t0 = pool["pm25"].idxmin()
+        v0 = pool["pm25"].min()
+        ok = (~fc["blocked"]) & (pm <= v0 + 3)
+        i0 = fc.index.get_loc(t0)
+        i1 = i0
+        while i1 + 1 < len(fc) and i1 - i0 < 2 and ok.iloc[i1 + 1] and fc.index[i1 + 1] in pool.index:
+            i1 += 1
+        while i0 - 1 >= 0 and i1 - i0 < 2 and ok.iloc[i0 - 1] and fc.index[i0 - 1] in pool.index:
+            i0 -= 1
+        start, end = fc.index[i0], fc.index[i1] + pd.Timedelta(hours=1)
+        # Judge the outdoor air on its own: with the purifier running, indoor PM2.5 is almost always
+        # lower, but airing is still needed for CO₂/VOC — the purifier cleans up the PM afterwards.
+        if v0 <= pm_limit:
+            level, verdict = "good", "Best time to air"
+        elif v0 <= 2 * pm_limit:
+            level, verdict = "warn", "Least-bad time to air"
+        else:
+            level, verdict = "danger", "No good airing window"
+        when = "Now" if i0 == 0 else start.strftime("%H:%M")
+        best = {
+            "level": level,
+            "verdict": verdict,
+            "when": f"{when}–{end.strftime('%H:%M')}",
+            "pm25": v0,
+            "note": (
+                f"Outdoor PM2.5 ~{v0:.0f} µg/m³"
+                + (f" vs {indoor_pm25:.0f} inside" if indoor_pm25 is not None and pd.notna(indoor_pm25) else "")
+                + ("" if level != "danger" else " — recirculate with the purifier instead")
+            ),
+        }
+
+    # Airing tips only matter when airing is actually on the table.
+    if best and best["level"] != "danger":
+        t_now = temp.iloc[0]
+        if pd.notna(t_now) and t_now < 0:
+            insights.append(("info", f"It's {t_now:.0f} °C outside — air in short bursts (5–10 min, wide open) to avoid cooling walls."))
+        dp = fc.get("dew_point_2m", pd.Series(np.nan, index=fc.index)).iloc[0]
+        if pd.notna(dp) and dp < dew_comfort[0] - 4.0:
+            insights.append(("info", f"Outdoor air is very dry (dew point {dp:.0f} °C) — airing will lower indoor humidity."))
+
+    return {"fc": fc, "factor": factor, "insights": insights, "best": best}
+
+
+OUTLOOK_COLORS = {"danger": "#EF4444", "warn": "#F59E0B", "good": "#22C55E", "info": "#38BDF8"}
+
+
+def outdoor_outlook_html(outlook: dict, pm_limit: float) -> tuple[str, str]:
+    """(hourly strip HTML, side panel HTML) for the Overview outlook section."""
+    fc = outlook["fc"]
+    cells = []
+    for i, (ts, r) in enumerate(fc.iterrows()):
+        v = r.get("pm25")
+        if pd.isna(v):
+            col = "#94A3B8"
+        elif v <= pm_limit:
+            col = "#22C55E"
+        elif v <= 2 * pm_limit:
+            col = "#F59E0B"
+        else:
+            col = "#EF4444"
+        code = r.get("weather_code")
+        wlabel = WMO_LABELS.get(int(code), "—") if pd.notna(code) else "—"
+        w_col = "#EF4444" if pd.notna(code) and code >= 95 else ("#38BDF8" if r.get("blocked") else "inherit")
+        pp = r.get("precipitation_probability")
+        pp_s = f"{pp:.0f}%" if pd.notna(pp) and pp > 0 else "&nbsp;"
+        t_s = f"{r['temperature_2m']:.0f}°" if pd.notna(r.get("temperature_2m")) else "—"
+        g = r.get("wind_gusts_10m")
+        g_s = f"{r.get('wind_speed_10m', 0):.0f}" + (f"/<b>{g:.0f}</b>" if pd.notna(g) and g >= OUTLOOK_GUST_KMH else "")
+        hour = "Now" if i == 0 else ts.strftime("%H")
+        cells.append(
+            f"""<div style="flex:1 1 0; min-width:44px; text-align:center; padding:8px 2px; border-radius:8px;
+                background:{'rgba(255,255,255,0.06)' if i == 0 else 'transparent'};">
+                <div style="font-size:0.7rem; opacity:0.6; font-weight:700;">{hour}</div>
+                <div style="font-size:1.05rem; font-weight:800; color:{col}; margin:2px 0;">{'—' if pd.isna(v) else f'{v:.0f}'}</div>
+                <div style="font-size:0.62rem; color:{w_col}; opacity:0.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{wlabel}">{wlabel}</div>
+                <div style="font-size:0.66rem; opacity:0.7;">{t_s}</div>
+                <div style="font-size:0.62rem; opacity:0.55;" title="wind / gusts km/h">{g_s}</div>
+                <div style="font-size:0.62rem; color:#38BDF8;">{pp_s}</div>
+            </div>"""
+        )
+    legend = (
+        f"PM2.5 µg/m³ (green ≤ {pm_limit:g}, amber ≤ {2 * pm_limit:g}) · sky · temp · wind km/h · rain chance"
+    )
+    strip = f"""
+    <div style="border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:10px 10px 6px 10px; background:rgba(255,255,255,0.02);">
+        <div style="display:flex; gap:2px;">{''.join(cells)}</div>
+        <div style="font-size:0.66rem; opacity:0.5; margin-top:6px; padding-left:4px;">{legend}</div>
+    </div>"""
+
+    best = outlook["best"]
+    if best:
+        bc = OUTLOOK_COLORS[best["level"]]
+        best_html = f"""
+        <div style="border:1px solid {bc}66; background:{bc}14; border-radius:12px; padding:10px 14px; margin-bottom:8px;">
+            <div style="font-size:0.72rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:{bc};">{best['verdict']}</div>
+            <div style="font-size:1.35rem; font-weight:800; margin:2px 0;">{best['when'] if best['level'] != 'danger' else '—'}</div>
+            <div style="font-size:0.74rem; opacity:0.75;">{best['note']}</div>
+        </div>"""
+    else:
+        best_html = ""
+    rows = "".join(
+        f"""<div style="display:flex; gap:8px; align-items:flex-start; margin:5px 0; font-size:0.8rem; line-height:1.35;">
+            <span style="flex:0 0 8px; height:8px; margin-top:5px; border-radius:50%; background:{OUTLOOK_COLORS[lvl]};"></span>
+            <span style="opacity:0.88;">{txt}</span></div>"""
+        for lvl, txt in outlook["insights"]
+    ) or "<div style='font-size:0.8rem; opacity:0.6;'>Nothing notable in the forecast.</div>"
+    return strip, best_html + rows
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_outdoor_daily_pm25(
+    start_date: str, end_date: str, lat: float = OUTDOOR_LAT, lon: float = OUTDOOR_LON
+) -> tuple[pd.Series, str]:
     """Daily mean outdoor PM2.5 per Warsaw-local day over [start_date, end_date] (naive date index).
 
     Measured values from the nearest GIOŚ station first; the Open-Meteo model only as fallback.
     Returns (series, source label).
     """
     try:
-        for cand in _gios_nearest_pm_sensors(OUTDOOR_LAT, OUTDOOR_LON):
+        for cand in _gios_nearest_pm_sensors(lat, lon):
             for sid in cand["pm25"]:
                 try:
                     hourly = _gios_archival_hourly(sid, start_date, end_date)
@@ -754,7 +1071,7 @@ def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> tuple[pd.Series,
 
     url = (
         f"https://air-quality-api.open-meteo.com/v1/air-quality"
-        f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
+        f"?latitude={lat}&longitude={lon}"
         f"&hourly=pm2_5&start_date={start_date}&end_date={end_date}&timezone=Europe%2FWarsaw"
     )
     try:
@@ -974,7 +1291,7 @@ def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
 
 
 # Weekly report: per-metric threshold rules. Pollutants reuse the WHO/strict limits;
-# humidity counts time outside the healthy HUM_FLOOR–HUM_CEIL band.
+# humidity counts time outside the healthy band from Settings (hum_band()).
 WEEKLY_METRICS = [
     ("pm25_app", "PM2.5", "µg/m³", 1),
     ("pm10_app", "PM10", "µg/m³", 1),
@@ -989,16 +1306,18 @@ WEEKLY_MAX_GAP_H = 0.25  # gaps longer than 15 min are not counted as time (coll
 def _weekly_rule(col: str) -> tuple[str, str]:
     """Return (rule label, short threshold text) for a weekly metric."""
     if col == "humidity_pct":
-        return f"outside {HUM_FLOOR:.0f}–{HUM_CEIL:.0f}%", f"{HUM_FLOOR:.0f}–{HUM_CEIL:.0f}%"
-    _, limit, label = STRICT_THRESHOLDS[col]
+        h_lo, h_hi = hum_band()
+        return f"outside {h_lo:.0f}–{h_hi:.0f}%", f"{h_lo:.0f}–{h_hi:.0f}%"
+    _, limit, label = strict_rule(col)
     return label, f"> {limit:g}"
 
 
 def _weekly_flags(series: pd.Series, col: str) -> pd.Series:
     """Boolean series: True where the reading breaches the weekly threshold."""
     if col == "humidity_pct":
-        return (series < HUM_FLOOR) | (series > HUM_CEIL)
-    return series > STRICT_THRESHOLDS[col][1]
+        h_lo, h_hi = hum_band()
+        return (series < h_lo) | (series > h_hi)
+    return series > alert_thresholds()[col]
 
 
 def _sample_hours(index: pd.DatetimeIndex) -> pd.Series:
@@ -1133,10 +1452,10 @@ def build_weekly_daily_dist_chart(d: pd.DataFrame, col: str) -> go.Figure | None
         )
     )
     if col == "humidity_pct":
-        for lvl in (HUM_FLOOR, HUM_CEIL):
+        for lvl in hum_band():
             fig.add_hline(y=lvl, line=dict(color="#F87171", width=1, dash="dash"))
     else:
-        limit = STRICT_THRESHOLDS[col][1]
+        limit = alert_thresholds()[col]
         fig.add_hline(
             y=limit,
             line=dict(color="#F87171", width=1, dash="dash"),
@@ -2877,7 +3196,7 @@ def render_event_timeline(view: pd.DataFrame, thresholds: dict[str, float]):
     thr_txt = " · ".join(
         f"{label.split(' ')[0]} {fmt % thresholds[col]}" for col, label, _, _, fmt in SPIKE_THRESHOLD_FIELDS
     )
-    section_header("timeline", "Event timeline", f"Spike thresholds: {thr_txt} · edit in Settings")
+    section_header("timeline", "Event timeline", f"Alert thresholds: {thr_txt} · edit in Settings")
 
     all_events = detect_timeline_events(view, thresholds)
 
@@ -3071,6 +3390,146 @@ def run_diagnose() -> None:
         st.session_state["diagnose_report"] = {"error": str(exc)}
 
 
+def notify_payload_hash(payload: dict) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def notify_payload(cfg: dict) -> dict:
+    """notify_config.json for collector/notify.py, built from the dashboard settings."""
+    return {
+        "server": cfg["ntfy_server"].strip() or "https://ntfy.sh",
+        "topic": cfg["ntfy_topic"].strip(),
+        "quiet_hours": [int(cfg["notify_quiet_start"]), int(cfg["notify_quiet_end"])],
+        "notify_recovery": bool(cfg["notify_recovery"]),
+        "thresholds": {
+            "pm25": cfg["thr_pm25_app"],
+            "voc": cfg["thr_voc_app"],
+            "hcho": cfg["thr_hcho_app"],
+        },
+        "enabled": {key: bool(cfg[f"notify_{key}"]) for key, _, _ in NOTIFY_RULES},
+        "lat": cfg["outdoor_lat"],
+        "lon": cfg["outdoor_lon"],
+        "gios_pm25_sensors": _nearest_gios_pm25_ids(cfg["outdoor_lat"], cfg["outdoor_lon"]),
+    }
+
+
+def _nearest_gios_pm25_ids(lat: float, lon: float, limit: int = 4) -> list[int]:
+    """PM2.5 sensor ids of the nearest GIOŚ stations (closest first) for the phone's forecast calibration."""
+    try:
+        ids = [sid for cand in _gios_nearest_pm_sensors(lat, lon) for sid in cand["pm25"]]
+    except Exception:
+        return []
+    return ids[:limit]
+
+
+def _ssh_collector(remote_cmd: str, stdin: str | None = None, timeout: float = 25) -> tuple[bool, str]:
+    try:
+        proc = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", COLLECTOR_SSH, remote_cmd],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "SSH timed out — is the collector online (Tailscale)?"
+    except FileNotFoundError:
+        return False, "ssh not found on this machine"
+    out = (proc.stdout + proc.stderr).strip()
+    return proc.returncode == 0, out
+
+
+def push_notify_config_cb() -> None:
+    payload = notify_payload(current_settings())
+    body = json.dumps(payload, indent=2)
+    ok, out = _ssh_collector(
+        "cat > ~/notify_config.json.tmp && chmod 600 ~/notify_config.json.tmp && mv ~/notify_config.json.tmp ~/notify_config.json",
+        stdin=body,
+    )
+    if ok:
+        st.session_state["cfg_notify_pushed_hash"] = notify_payload_hash(payload)
+        st.session_state["notify_msg"] = ("ok", f"Config pushed to the collector at {datetime_now_hm()}.")
+    else:
+        st.session_state["notify_msg"] = ("err", f"Push failed: {out or 'unknown SSH error'}")
+
+
+def send_test_notification_cb() -> None:
+    ok, out = _ssh_collector("python ~/notify.py --test")
+    if ok:
+        st.session_state["notify_msg"] = ("ok", "Test sent from the collector — check your phone.")
+    elif "No such file" in out or "can't open file" in out:
+        st.session_state["notify_msg"] = ("err", "notify.py is not on the collector yet — run ./deploy.sh.")
+    else:
+        st.session_state["notify_msg"] = ("err", f"Test failed: {out[-300:] or 'unknown error'}")
+
+
+def datetime_now_hm() -> str:
+    return pd.Timestamp.now(tz=TIMEZONE).strftime("%H:%M")
+
+
+def render_notifications_settings() -> None:
+    with st.container(border=True):
+        cfg = current_settings()
+        payload = notify_payload(cfg)
+        pushed = cfg["notify_pushed_hash"] == notify_payload_hash(payload)
+        if not payload["topic"]:
+            status = "<span style='color:#94A3B8;'>Off — set a topic to enable</span>"
+        elif pushed:
+            status = "<span style='color:#22C55E;'>Collector is up to date</span>"
+        else:
+            status = "<span style='color:#F59E0B;'>Changes not pushed to the collector yet</span>"
+        section_header("zap", "Notifications (ntfy)", status)
+
+        n1, n2, n3, n4 = st.columns([1.4, 1.6, 0.7, 0.7])
+        n1.text_input("Server", key="cfg_ntfy_server")
+        n2.text_input(
+            "Topic",
+            key="cfg_ntfy_topic",
+            placeholder="dyson-xxxxxxxxxxxx",
+            help="Subscribe to the same topic in the ntfy app. Anyone who knows the name can read it — keep it random.",
+        )
+        hours = list(range(24))
+        n3.selectbox("Quiet from", hours, key="cfg_notify_quiet_start", format_func=lambda h: f"{h:02d}:00")
+        n4.selectbox(
+            "Quiet until",
+            hours,
+            key="cfg_notify_quiet_end",
+            format_func=lambda h: f"{h:02d}:00",
+            help="No notifications in this window (same hours = never quiet). Collector power alerts still come through.",
+        )
+
+        groups: dict[str, list] = {}
+        for key, label, group in NOTIFY_RULES:
+            groups.setdefault(group, []).append((key, label))
+        g_cols = st.columns(len(groups) + 1)
+        for g_col, (group, items) in zip(g_cols, groups.items()):
+            g_col.markdown(f"**{group}**")
+            for key, label in items:
+                g_col.toggle(label, key=f"cfg_notify_{key}")
+        g_cols[-1].markdown("**Options**")
+        g_cols[-1].toggle("Also notify when back to normal", key="cfg_notify_recovery")
+        g_cols[-1].caption("Indoor limits come from **Alert thresholds** above.")
+
+        b1, b2, b3 = st.columns([1.0, 1.0, 2.4], vertical_alignment="center")
+        b1.button(
+            "Push to collector",
+            key="notify_push_btn",
+            type="primary" if (payload["topic"] and not pushed) else "secondary",
+            use_container_width=True,
+            on_click=push_notify_config_cb,
+        )
+        b2.button(
+            "Send test notification",
+            key="notify_test_btn",
+            use_container_width=True,
+            disabled=not payload["topic"],
+            on_click=send_test_notification_cb,
+        )
+        msg = st.session_state.get("notify_msg")
+        if msg:
+            (b3.success if msg[0] == "ok" else b3.error)(msg[1])
+
+
 def render_settings_tab() -> None:
     """Global settings; every change is written to SETTINGS_FILE right away."""
     section_header("sliders", "Settings", f"Saved automatically to <code>~/{SETTINGS_FILE.relative_to(Path.home())}</code>")
@@ -3104,12 +3563,45 @@ def render_settings_tab() -> None:
                 key="cfg_dew_comfort",
                 help="7–12 °C tracks Dyson's auto humidity target (~45–50% at 21–22 °C).",
             )
+            st.slider(
+                "Healthy humidity band (%)",
+                20.0,
+                70.0,
+                step=1.0,
+                key="cfg_hum_band",
+                help="Weekly report counts hours outside this band; the humidity target is also clamped to it.",
+            )
     with c_right:
         with st.container(border=True):
-            section_header("timeline", "Spike thresholds", "Event timeline")
+            section_header("timeline", "Alert thresholds", "Event timeline · Weekly report · WHO/Strict bands")
             t_cols = st.columns(len(SPIKE_THRESHOLD_FIELDS))
             for t_col, (col, label, vmin, vstep, fmt) in zip(t_cols, SPIKE_THRESHOLD_FIELDS):
-                t_col.number_input(label, min_value=vmin, step=vstep, format=fmt, key=f"cfg_thr_{col}")
+                t_col.number_input(
+                    label,
+                    min_value=vmin,
+                    step=vstep,
+                    format=fmt,
+                    key=f"cfg_thr_{col}",
+                    help=STRICT_THRESHOLDS[col][2],
+                )
+            st.caption("Defaults: WHO 24h guidelines for PM, WHO 30-min for HCHO, Dyson \"Moderate\" cutoff for VOC/NO₂.")
+        with st.container(border=True):
+            lat = float(st.session_state.get("cfg_outdoor_lat", OUTDOOR_LAT))
+            lon = float(st.session_state.get("cfg_outdoor_lon", OUTDOOR_LON))
+            try:
+                near = _gios_nearest_pm_sensors(lat, lon)
+            except Exception:
+                near = []
+            near_txt = (
+                f"Nearest GIOŚ PM station: <b>{html_lib.escape(gios_short_name(near[0]['station']))}</b> ({near[0]['km']:.1f} km)"
+                if near
+                else "No GIOŚ station found — outdoor data falls back to the Open-Meteo model"
+            )
+            section_header("outdoor", "Outdoor location", near_txt)
+            l1, l2 = st.columns(2)
+            l1.number_input("Latitude", min_value=-90.0, max_value=90.0, step=0.001, format="%.4f", key="cfg_outdoor_lat")
+            l2.number_input("Longitude", min_value=-180.0, max_value=180.0, step=0.001, format="%.4f", key="cfg_outdoor_lon")
+            st.caption("Used for GIOŚ (Poland only) and Open-Meteo weather. Tip: right-click a spot in Google Maps to copy its coordinates.")
         with st.container(border=True):
             section_header("sparkles", "AI Briefing")
             a1, a2 = st.columns([1.3, 1.0])
@@ -3128,6 +3620,8 @@ def render_settings_tab() -> None:
                 st.caption(f"Using `{API_KEY_VAR}` from the shell environment.")
             else:
                 st.caption("No API key set — AI Briefing is disabled until you add one.")
+
+    render_notifications_settings()
 
     with st.container(border=True):
         p_l, p_r = st.columns([3.0, 1.0], vertical_alignment="center")
@@ -3422,7 +3916,7 @@ def dashboard():
                 )
 
         with c_out:
-            outdoor = fetch_outdoor_warsaw()
+            outdoor = fetch_outdoor_warsaw(cfg["outdoor_lat"], cfg["outdoor_lon"])
             in_pm25 = float(last.get("pm25_app")) if pd.notna(last.get("pm25_app")) else None
             vent = evaluate_ventilation(in_pm25, outdoor, dew_comfort)
             if outdoor and outdoor.get("pm25") is not None:
@@ -3481,6 +3975,31 @@ def dashboard():
                     </div>
                     """
                 )
+
+        # --- OUTDOOR OUTLOOK (forecast-based airing advice) ---
+        outlook = build_outdoor_outlook(
+            fetch_outdoor_forecast(cfg["outdoor_lat"], cfg["outdoor_lon"]),
+            outdoor,
+            in_pm25,
+            dew_comfort,
+            cfg["thr_pm25_app"],
+        )
+        st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+        if outlook:
+            src = (
+                f"PM2.5: CAMS forecast calibrated to GIOŚ (×{outlook['factor']:.2f})"
+                if outlook["factor"]
+                else "PM2.5: CAMS model forecast"
+            )
+            section_header("outdoor", f"Outdoor outlook · next {OUTLOOK_HOURS} h", f"{src} · weather: Open-Meteo")
+            strip_html, side_html = outdoor_outlook_html(outlook, cfg["thr_pm25_app"])
+            o_l, o_r = st.columns([2.3, 1.0], gap="medium")
+            with o_l:
+                render_html(strip_html)
+            with o_r:
+                render_html(side_html)
+        else:
+            section_header("outdoor", "Outdoor outlook", "Forecast unavailable (Open-Meteo unreachable)")
 
         st.divider()
 
@@ -3850,7 +4369,7 @@ def dashboard():
             subplot_titles=[METRICS[c] for c in selected],
         )
 
-        strict_rules = dict(STRICT_THRESHOLDS)
+        strict_rules = {c: strict_rule(c) for c in STRICT_THRESHOLDS}
         strict_rules["temp_c"] = (
             "range",
             temp_comfort[0],
@@ -3997,7 +4516,7 @@ def dashboard():
                     f"> 4.0 for {voc['above_h']:.1f} h" if voc else "",
                 ),
                 (
-                    f"Humidity outside {HUM_FLOOR:.0f}–{HUM_CEIL:.0f}%",
+                    f"Humidity outside {hum_band()[0]:.0f}–{hum_band()[1]:.0f}%",
                     f"{hum['above_h']:.1f} h" if hum else "—",
                     delta_pill_html(_wk_delta("humidity_pct", "above_h"), " h", higher_is_better=False),
                     f"Median {hum['median']:.0f}% · P95 {hum['p95']:.0f}%" if hum else "",
@@ -4230,7 +4749,10 @@ def dashboard():
         if not in_daily.empty:
             in_daily.index = in_daily.index.tz_localize(None)  # Warsaw-local calendar days
             out_daily, out_source = fetch_outdoor_daily_pm25(
-                in_daily.index.min().strftime("%Y-%m-%d"), in_daily.index.max().strftime("%Y-%m-%d")
+                in_daily.index.min().strftime("%Y-%m-%d"),
+                in_daily.index.max().strftime("%Y-%m-%d"),
+                cfg["outdoor_lat"],
+                cfg["outdoor_lon"],
             )
         section_header("wind", "Indoor vs. outdoor PM2.5", f"Outdoor: {out_source}" if out_source else "")
 

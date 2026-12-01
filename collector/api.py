@@ -2,6 +2,9 @@
 import csv
 import json
 import math
+import subprocess
+import threading
+import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,6 +42,39 @@ LABELS = {"pm25": "PM2.5", "pm10": "PM10", "voc": "VOC (LZO)", "nox": "NO2", "hc
 UNITS = {"pm25": "µg/m³", "pm10": "µg/m³", "voc": "index", "nox": "index", "hcho": "mg/m³"}
 
 IDLE_CLSC = {"", "NONE", "OFF", "CLNO", "CLCM", "INV", "NAN"}
+
+# Collector phone battery via Termux:API (app + `pkg install termux-api`). Cached because the
+# call takes ~1 s and can hang when the Termux:API app is missing or killed by Android.
+BATTERY_TTL_S = 60
+_battery_cache: dict = {"at": 0.0, "data": None}
+_battery_lock = threading.Lock()
+
+
+def read_battery() -> dict:
+    with _battery_lock:
+        if _battery_cache["data"] is not None and time.monotonic() - _battery_cache["at"] < BATTERY_TTL_S:
+            return _battery_cache["data"]
+        try:
+            proc = subprocess.run(["termux-battery-status"], capture_output=True, text=True, timeout=8)
+            raw = json.loads(proc.stdout)
+            plugged = str(raw.get("plugged", "")).upper()
+            data = {
+                "battery_pct": raw.get("percentage"),
+                "plugged": plugged not in ("", "UNPLUGGED"),
+                "plugged_raw": plugged,
+                "status": raw.get("status"),
+                "health": raw.get("health"),
+                "temperature_c": raw.get("temperature"),
+            }
+        except FileNotFoundError:
+            data = {"error": "termux-battery-status not found (pkg install termux-api)"}
+        except subprocess.TimeoutExpired:
+            data = {"error": "termux-battery-status timed out (is the Termux:API app installed?)"}
+        except Exception as exc:
+            data = {"error": f"battery read failed: {exc}"}
+        data["read_at"] = datetime.now(TZ).isoformat(timespec="seconds")
+        _battery_cache.update(at=time.monotonic(), data=data)
+        return data
 
 
 def find_csv() -> Path:
@@ -204,6 +240,7 @@ def build_now_payload() -> dict:
             "deep_clean_stage": last["clsc"],
             "mist_duty_24h_pct": round(mist_duty * 100.0, 1),
         },
+        "collector": read_battery(),
     }
 
 
@@ -265,6 +302,13 @@ MOBILE_HTML = """<!doctype html>
   <div id="pollutants" class="grid" style="margin-top:10px"></div>
   <div id="state" class="card" style="margin-top:10px"></div>
 <script>
+function batTxt(c){
+  if(!c) return '';
+  if(c.error) return `<div class="sub">Collector battery: <span style="color:#F59E0B">${c.error}</span></div>`;
+  const warn = !c.plugged || c.battery_pct < 20;
+  const col = warn ? (c.battery_pct < 20 ? '#EF4444' : '#F59E0B') : '#22C55E';
+  return `<div class="sub" style="opacity:.9">Collector battery: <b style="color:${col}">${c.battery_pct}% · ${c.plugged ? 'charging (' + c.plugged_raw + ')' : 'UNPLUGGED'}</b></div>`;
+}
 async function refresh(){
   const r = await fetch('/api/now'); const d = await r.json();
   if(d.error){ document.getElementById('aqi').innerText = d.error; return; }
@@ -286,7 +330,8 @@ async function refresh(){
   document.getElementById('state').innerHTML = `
     <div class="lbl" style="font-weight:700;margin-bottom:6px">PURIFIER STATE</div>
     <div class="sub" style="opacity:.9">Power: <b>${s.power}</b> · Fan: <b>${s.fan_speed}</b> · Night: <b>${s.night_mode ? 'ON' : 'OFF'}</b> · Target: <b>${d.climate.target_humidity_pct}%</b></div>
-    <div class="sub" style="opacity:.9">Tank: <b>${s.water_tank_ok ? 'OK' : s.water_alert_code}</b> · Filter: <b>${s.filter_life_pct}%</b> · Deep clean: <b>${dcTxt}</b></div>`;
+    <div class="sub" style="opacity:.9">Tank: <b>${s.water_tank_ok ? 'OK' : s.water_alert_code}</b> · Filter: <b>${s.filter_life_pct}%</b> · Deep clean: <b>${dcTxt}</b></div>
+    ${batTxt(d.collector)}`;
 }
 refresh(); setInterval(refresh, 30000);
 </script>

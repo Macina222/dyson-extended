@@ -24,11 +24,11 @@ mkdir -p ~/Dyson && cp data/env.csv ~/Dyson/env.csv
 # Pipeline health check (Tailscale, collector API :8000, Termux SSH :8022, Syncthing CSV freshness, Streamlit :8501)
 python diagnose.py [--peer HOST] [--ssh-user u0_a27] [--json]
 
-# Deploy the collector: scp logger.py + api.py to the phone's ~/, then run ~/start.sh there
+# Deploy the collector: scp logger.py, api.py, notify.py, start.sh to the phone's ~/, then run ~/start.sh there
 ./deploy.sh
 ```
 
-`deploy.sh` copies only `logger.py` and `api.py`. If `collector/start.sh` changes, copy it to the phone yourself.
+`deploy.sh` copies `logger.py`, `api.py`, `notify.py` and `start.sh` to the phone, then runs `~/start.sh` there (which restarts all three loops). On the phone, `~/.termux/boot/start-dyson.sh` runs `start.sh` at boot. The old `dyson.sh` boot script was disabled (renamed `.disabled`) because it started a second `logger.py`: two MQTT clients with the same ID keep kicking each other off the purifier.
 
 Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefing feature. The key can also be entered in the UI.
 
@@ -54,8 +54,12 @@ Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefi
 - The tier names and colors (`TIERS`) and the per-pollutant cutoffs (`CUTOFFS` in api.py, `DYSON_CUTOFFS` in app.py)
 - The raw→app scaling described above
 - The idle deep-clean codes (`IDLE_CLSC` in api.py, `IDLE_CLSC_CODES` in app.py)
+- The forecast rules: `notify.py` (`STORM_CODE`, `GUST_KMH`, `WET_PROB`, `AIRING_HOURS`, GIOŚ calibration clamp 0.5–2) mirrors `build_outdoor_outlook` / `OUTLOOK_*` in app.py
+- The notification rule keys: `NOTIFY_RULES` + `notify_*` settings in app.py ↔ `DEFAULT_CONFIG["enabled"]` in notify.py
 
-api.py serves `/api/now`, `/api/history`, and a mobile HTML status page at `/`. It looks for `env.csv` in the paths listed in `CANDIDATES`. `diagnose.py` checks the `/api/now` payload against the local synced CSV.
+api.py serves `/api/now`, `/api/history`, and a mobile HTML status page at `/`. It looks for `env.csv` in the paths listed in `CANDIDATES`. `/api/now` also carries `collector` (phone battery via Termux:API `termux-battery-status`, cached 60 s). `diagnose.py` checks the `/api/now` payload against the local synced CSV and reports the collector battery.
+
+`collector/notify.py` (stdlib; imports `load_rows`/`read_battery` from `api.py`) sends ntfy push notifications with per-episode hysteresis (`~/notify_state.json`). Its config `~/notify_config.json` is written by the dashboard's Settings → Notifications ("Push to collector" over SSH, since Syncthing is send-only phone → desktop); indoor limits come from the dashboard's alert thresholds. Run `python ~/notify.py --dry-run` on the phone to see what it would send.
 
 ## `app.py` structure
 
@@ -69,8 +73,9 @@ The file is roughly 3.7k lines, ordered top to bottom as follows:
 4. Analytics:
    - Predictions: `predict_filter_life`, `predict_water_tank` (calibrated from `NONE→WATR→NONE` transitions), `predict_deep_clean` (from `cltr` plus the misting duty cycle)
    - `build_quick_summary`
+   - Outdoor outlook: `fetch_outdoor_forecast` (Open-Meteo weather + CAMS PM, next 12 h) → `build_outdoor_outlook` (scales CAMS to the live GIOŚ reading, picks a daytime airing window, emits storm/gust/rain/smog-trend insights against the PM2.5 alert threshold)
    - Spike/event detection
    - Monthly-report builders (calendar heatmap, routine heatmap, IJP index)
-5. `dashboard()` is an `@st.fragment(run_every=60)` with five tabs: Overview, Charts & Deep Dive, Weekly Report, Monthly Report and Settings. User settings (sparkline window, room volume, comfort ranges, spike thresholds, AI model/base URL) are defined in `DEFAULT_SETTINGS`, bound to `cfg_*` widget keys and persisted to `~/.config/dyson-extended/settings.json` (chmod 600, outside the repo). The OpenRouter key typed in Settings is written as `OPENROUTER_API_KEY` to the gitignored `.env` next to `app.py` (other lines preserved); an empty field falls back to the shell environment. The Settings tab is rendered first in code so other tabs see fresh values in the same run; it also runs `diagnose.py --json` as a subprocess.
+5. `dashboard()` is an `@st.fragment(run_every=60)` with five tabs: Overview, Charts & Deep Dive, Weekly Report, Monthly Report and Settings. User settings (sparkline window, room volume, comfort ranges, healthy humidity band, alert thresholds, outdoor lat/lon, AI model/base URL) are defined in `DEFAULT_SETTINGS`, bound to `cfg_*` widget keys and persisted to `~/.config/dyson-extended/settings.json` (chmod 600, outside the repo). The OpenRouter key typed in Settings is written as `OPENROUTER_API_KEY` to the gitignored `.env` next to `app.py` (other lines preserved); an empty field falls back to the shell environment. Code reads the live values through `alert_thresholds()` / `strict_rule()` (spikes, weekly report, WHO/Strict bands; `STRICT_THRESHOLDS` only holds defaults and labels) and `hum_band()`; `OUTDOOR_LAT/LON`, `HUM_FLOOR/CEIL` are just defaults. Outdoor fetchers take `lat, lon` as arguments so the cache keys follow the location. The Settings tab is rendered first in code so other tabs see fresh values in the same run; it also runs `diagnose.py --json` as a subprocess.
 
 UI copy is in English. Some shell-script messages and README image alt text are in Polish.
