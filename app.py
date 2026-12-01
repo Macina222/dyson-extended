@@ -1,9 +1,12 @@
+import html as html_lib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import timedelta
 from pathlib import Path
@@ -160,6 +163,15 @@ ICONS = {
     "chart": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
     "sparkles": '<path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/><path d="m5.6 5.6 2.1 2.1"/><path d="m16.3 16.3 2.1 2.1"/><path d="m18.4 5.6-2.1 2.1"/><path d="m7.7 16.3-2.1 2.1"/>',
     "outdoor": '<path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/>',
+    "table": '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+    "timer": '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
+    "bars": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+    "calendar": '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    "wind": '<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>',
+    "zap": '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+    "pie": '<path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>',
+    "timeline": '<path d="M8 6h10"/><path d="M6 12h9"/><path d="M11 18h7"/>',
 }
 
 
@@ -177,6 +189,30 @@ def render_html(html: str):
     st.markdown(cleaned, unsafe_allow_html=True)
 
 
+def section_header_html(icon: str, title: str, right: str = "") -> str:
+    """The one section-heading style used across all tabs: icon + uppercase title, optional right-aligned note."""
+    right_block = f'<span style="font-size:0.82rem; opacity:0.65;">{right}</span>' if right else ""
+    return f"""
+    <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 16px; margin:6px 0 10px 0;">
+        <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.3rem; font-weight:800; letter-spacing:0.02em; text-transform:uppercase;">
+            {svg(icon, 18)} {title}
+        </span>
+        {right_block}
+    </div>
+    """
+
+
+def section_header(icon: str, title: str, right: str = ""):
+    render_html(section_header_html(icon, title, right))
+
+
+def info_tag_html(text: str) -> str:
+    """Plain, muted inline note: context or a label, never a comparison (those are pills)."""
+    return (
+        f'<span style="font-size:0.72rem; font-weight:600; color:#94A3B8; white-space:nowrap;">{text}</span>'
+    )
+
+
 def delta_pill_html(
     delta: float | None,
     unit: str = "",
@@ -185,14 +221,13 @@ def delta_pill_html(
     decimals: int = 1,
     fallback_text: str = "No prior baseline",
 ) -> str:
-    """Render a compact colored delta pill badge."""
+    """Render a compact colored delta pill badge.
+
+    Pills are reserved for comparisons. Without a delta, the fallback renders as a plain
+    info note (info_tag_html) so it can't be mistaken for a "no change" pill.
+    """
     if delta is None or pd.isna(delta):
-        return (
-            f'<span style="display:inline-flex; align-items:center; gap:4px; font-size:0.70rem; '
-            f'font-weight:600; color:#94A3B8; background:rgba(148,163,184,0.12); '
-            f'border:1px solid rgba(148,163,184,0.22); padding:2px 8px; border-radius:999px;">'
-            f'{fallback_text}</span>'
-        )
+        return info_tag_html(fallback_text)
 
     is_zero = abs(delta) < (10 ** (-decimals) * 0.5)
     if is_zero:
@@ -220,21 +255,20 @@ def delta_pill_html(
 
 
 def kpi_pill_card_html(title: str, main_val: str, pill_html: str, extra_sub: str = "") -> str:
-    extra_block = (
-        f'<div style="font-size:0.70rem; opacity:0.58; margin-top:5px;">{extra_sub}</div>'
-        if extra_sub
-        else ""
-    )
+    """KPI card with a fixed vertical rhythm: title · value · pill · sub-line.
+
+    Every row is single-line (ellipsis on overflow) and the sub-line is always reserved,
+    so cards placed side by side in st.columns render at identical heights.
+    """
+    one_line = "white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"
+    plain_title = re.sub(r"<[^>]+>", "", title)
+    plain_extra = re.sub(r"<[^>]+>", "", extra_sub)
     return f"""
-    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px; height:100%; display:flex; flex-direction:column; justify-content:space-between;">
-        <div>
-            <div style="font-size:0.78rem; opacity:0.68; margin-bottom:4px;">{title}</div>
-            <div style="font-size:1.28rem; font-weight:800; line-height:1.2; margin-bottom:7px;">{main_val}</div>
-        </div>
-        <div>
-            {pill_html}
-            {extra_block}
-        </div>
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px; min-width:0;">
+        <div title="{html_lib.escape(plain_title)}" style="font-size:0.78rem; opacity:0.68; margin-bottom:4px; {one_line}">{title}</div>
+        <div style="font-size:1.28rem; font-weight:800; line-height:1.2; margin-bottom:7px; {one_line}">{main_val}</div>
+        <div style="height:24px; display:flex; align-items:center; min-width:0; overflow:hidden;">{pill_html}</div>
+        <div title="{html_lib.escape(plain_extra)}" style="font-size:0.70rem; opacity:0.58; margin-top:5px; line-height:1.3; min-height:1.3em; {one_line}">{extra_sub or "&nbsp;"}</div>
     </div>
     """
 
@@ -376,7 +410,6 @@ def optimal_humidity(temp_c, dew_low, dew_high):
     return low, mid, high
 
 
-@st.cache_data(ttl=900, show_spinner=False)
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -386,87 +419,134 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * r * math.asin(math.sqrt(a))
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def _fetch_gios_stations() -> list[dict]:
-    url = "https://api.gios.gov.pl/pjp-api/rest/station/findAll"
-    req = urllib.request.Request(url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
-    with urllib.request.urlopen(req, timeout=6) as r:
+GIOS_API = "https://api.gios.gov.pl/pjp-api/v1/rest"
+GIOS_HEADERS = {"User-Agent": "DysonExtended/1.0", "Accept": "application/ld+json"}
+GIOS_TZ = "Etc/GMT-1"  # GIOŚ timestamps are CET (UTC+1) all year round, no DST
+GIOS_MAX_AGE_H = 6.0  # ignore "latest" readings older than this (station offline)
+
+
+def _gios_get(path: str, timeout: float = 8.0) -> dict:
+    req = urllib.request.Request(f"{GIOS_API}/{path}", headers=GIOS_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
-def _latest_gios_sensor_value(sensor_id: int) -> float | None:
-    try:
-        d_url = f"https://api.gios.gov.pl/pjp-api/rest/data/getData/{sensor_id}"
-        req = urllib.request.Request(d_url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
-        with urllib.request.urlopen(req, timeout=4) as r:
-            payload = json.loads(r.read().decode("utf-8"))
-        for item in (payload.get("values") or [])[:6]:
-            if item.get("value") is not None:
-                return float(item["value"])
-    except Exception:
-        pass
+def _gios_rows(payload: dict) -> list[dict]:
+    """v1 responses put the data list under a Polish title key, next to @context/meta/links."""
+    if any(str(k).startswith("error") for k in payload):
+        return []
+    for k, v in payload.items():
+        if isinstance(v, list) and not str(k).startswith("@"):
+            return v
+    return []
+
+
+def _gios_ts(raw: str) -> pd.Timestamp:
+    return pd.Timestamp(raw).tz_localize(GIOS_TZ).tz_convert(TIMEZONE)
+
+
+def gios_short_name(station: str | None) -> str:
+    """'Warszawa, ul. Wokalna' -> 'ul. Wokalna' for compact labels."""
+    if not station:
+        return "—"
+    return station.split(", ", 1)[1] if station.startswith("Warszawa, ") else station
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _gios_nearest_pm_sensors(lat: float, lon: float, max_stations: int = 6) -> list[dict]:
+    """Nearest GIOŚ stations that measure PM, closest first.
+
+    Returns [{"station": name, "km": distance, "pm25": [sensor ids], "pm10": [sensor ids]}].
+    """
+    ranked = []
+    for s in _gios_rows(_gios_get("station/findAll?size=1000")):
+        try:
+            km = _haversine_km(lat, lon, float(s["WGS84 φ N"]), float(s["WGS84 λ E"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        ranked.append((km, s))
+    ranked.sort(key=lambda x: x[0])
+
+    out = []
+    for km, s in ranked[:max_stations]:
+        try:
+            sensors = _gios_rows(_gios_get(f"station/sensors/{s['Identyfikator stacji']}"))
+        except Exception:
+            continue
+        ids: dict[str, list[int]] = {"PM2.5": [], "PM10": []}
+        for sn in sensors:
+            code = str(sn.get("Wskaźnik - kod", "")).upper()
+            if code in ids and sn.get("Identyfikator stanowiska") is not None:
+                ids[code].append(int(sn["Identyfikator stanowiska"]))
+        if ids["PM2.5"] or ids["PM10"]:
+            out.append({"station": s.get("Nazwa stacji", "GIOŚ"), "km": round(km, 1), "pm25": ids["PM2.5"], "pm10": ids["PM10"]})
+    return out
+
+
+def _gios_latest(sensor_ids: list[int]) -> tuple[float, pd.Timestamp] | None:
+    """Newest non-null hourly value across a station's sensors, if fresher than GIOS_MAX_AGE_H."""
+    now = pd.Timestamp.now(tz=TIMEZONE)
+    for sid in sensor_ids:
+        try:
+            rows = _gios_rows(_gios_get(f"data/getData/{sid}?size=12", timeout=5))
+        except Exception:
+            continue
+        for row in rows:  # newest first
+            if row.get("Wartość") is None:
+                continue
+            ts = _gios_ts(row["Data"])
+            if (now - ts).total_seconds() / 3600.0 <= GIOS_MAX_AGE_H:
+                return float(row["Wartość"]), ts
+            break
     return None
 
 
+def _gios_archival_hourly(sensor_id: int, start_date: str, end_date: str) -> pd.Series:
+    """Hourly archival values for one sensor over [start_date, end_date] (≤ 366 days), Warsaw time."""
+    q_from = urllib.parse.quote(f"{start_date} 00:00")
+    q_to = urllib.parse.quote(f"{end_date} 23:00")
+    vals, times, page, pages = [], [], 0, 1
+    while page < pages:
+        payload = _gios_get(
+            f"archivalData/getDataBySensor/{sensor_id}?dateFrom={q_from}&dateTo={q_to}&size=1000&page={page}",
+            timeout=15,
+        )
+        for row in _gios_rows(payload):
+            if row.get("Wartość") is not None:
+                times.append(row["Data"])
+                vals.append(float(row["Wartość"]))
+        pages = int(payload.get("totalPages") or 1)
+        page += 1
+    if not vals:
+        return pd.Series(dtype=float)
+    idx = pd.DatetimeIndex(pd.to_datetime(times)).tz_localize(GIOS_TZ).tz_convert(TIMEZONE)
+    return pd.Series(vals, index=idx, dtype="float").sort_index()
+
+
 def _fetch_gios_nearest_pm(lat: float, lon: float) -> dict:
-    stations = _fetch_gios_stations()
-    ranked = []
-    for st_obj in stations:
-        try:
-            s_lat = float(st_obj["gegrLat"])
-            s_lon = float(st_obj["gegrLon"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        ranked.append((_haversine_km(lat, lon, s_lat, s_lon), st_obj))
-
-    ranked.sort(key=lambda x: x[0])
-
-    pm25_val, pm10_val = None, None
-    station_label = None
-
-    for _, st_obj in ranked[:6]:
-        if pm25_val is not None and pm10_val is not None:
+    """Fresh PM2.5/PM10 from the nearest station that has them; the label follows the PM2.5 station."""
+    pm25 = pm10 = None
+    station, km, measured_at = None, None, None
+    for cand in _gios_nearest_pm_sensors(lat, lon):
+        if pm25 is None and cand["pm25"]:
+            hit = _gios_latest(cand["pm25"])
+            if hit:
+                pm25, measured_at = hit
+                station, km = cand["station"], cand["km"]
+                if pm10 is None and cand["pm10"]:
+                    hit10 = _gios_latest(cand["pm10"])
+                    pm10 = hit10[0] if hit10 else None
+        if pm10 is None and cand["pm10"] and pm25 is not None:
+            hit10 = _gios_latest(cand["pm10"])
+            pm10 = hit10[0] if hit10 else None
+        if pm25 is not None and pm10 is not None:
             break
-        st_id = st_obj.get("id")
-        st_name = st_obj.get("stationName", "GIOŚ")
-        if st_id is None:
-            continue
-        try:
-            s_url = f"https://api.gios.gov.pl/pjp-api/rest/station/sensors/{st_id}"
-            req = urllib.request.Request(s_url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
-            with urllib.request.urlopen(req, timeout=4) as r:
-                sensors = json.loads(r.read().decode("utf-8"))
-        except Exception:
-            continue
-
-        for sensor in sensors:
-            code = ((sensor.get("param") or {}).get("paramCode") or "").upper()
-            sensor_id = sensor.get("id")
-            if sensor_id is None:
-                continue
-            if code == "PM2.5" and pm25_val is None:
-                val = _latest_gios_sensor_value(sensor_id)
-                if val is not None:
-                    pm25_val = val
-                    if station_label is None:
-                        station_label = st_name
-            elif code == "PM10" and pm10_val is None:
-                val = _latest_gios_sensor_value(sensor_id)
-                if val is not None:
-                    pm10_val = val
-                    if station_label is None:
-                        station_label = st_name
-
-    return {
-        "pm25": pm25_val,
-        "pm10": pm10_val,
-        "station_name": station_label,
-    }
+    return {"pm25": pm25, "pm10": pm10, "station_name": station, "station_km": km, "measured_at": measured_at}
 
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_outdoor_warsaw() -> dict | None:
-    """Fetch outdoor PM2.5/PM10 from nearest GIOŚ station (Wilanów) and weather from Open-Meteo."""
+    """Outdoor PM2.5/PM10 from the nearest GIOŚ station (Open-Meteo model as fallback) + Open-Meteo weather."""
     wx_cur = {}
     wx_url = (
         f"https://api.open-meteo.com/v1/forecast"
@@ -479,14 +559,14 @@ def fetch_outdoor_warsaw() -> dict | None:
     except Exception:
         pass
 
-    pm25, pm10, station_name = None, None, None
+    pm25, pm10, station_name, station_km, measured_at = None, None, None, None, None
     try:
         gios = _fetch_gios_nearest_pm(OUTDOOR_LAT, OUTDOOR_LON)
-        pm25 = gios["pm25"]
-        pm10 = gios["pm10"]
-        station_name = gios["station_name"]
+        pm25, pm10 = gios["pm25"], gios["pm10"]
+        station_name, station_km, measured_at = gios["station_name"], gios["station_km"], gios["measured_at"]
     except Exception:
         pass
+    source = "gios" if pm25 is not None else None
 
     if pm25 is None and pm10 is None:
         aq_url = (
@@ -499,7 +579,8 @@ def fetch_outdoor_warsaw() -> dict | None:
                 aq_cur = json.loads(r.read().decode("utf-8")).get("current", {})
             pm25 = float(aq_cur["pm2_5"]) if aq_cur.get("pm2_5") is not None else None
             pm10 = float(aq_cur["pm10"]) if aq_cur.get("pm10") is not None else None
-            station_name = "Open-Meteo (fallback)"
+            station_name = "Open-Meteo model"
+            source = "model"
         except Exception:
             if not wx_cur:
                 return None
@@ -511,12 +592,33 @@ def fetch_outdoor_warsaw() -> dict | None:
         "humidity_pct": float(wx_cur["relative_humidity_2m"]) if wx_cur.get("relative_humidity_2m") is not None else None,
         "dew_point_c": float(wx_cur["dew_point_2m"]) if wx_cur.get("dew_point_2m") is not None else None,
         "station_name": station_name,
+        "station_km": station_km,
+        "measured_at": measured_at,
+        "source": source,
     }
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> pd.Series:
-    """Fetch daily mean outdoor PM2.5 for Warsaw (Wilanów) over [start_date, end_date] via Open-Meteo."""
+def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> tuple[pd.Series, str]:
+    """Daily mean outdoor PM2.5 per Warsaw-local day over [start_date, end_date] (naive date index).
+
+    Measured values from the nearest GIOŚ station first; the Open-Meteo model only as fallback.
+    Returns (series, source label).
+    """
+    try:
+        for cand in _gios_nearest_pm_sensors(OUTDOOR_LAT, OUTDOOR_LON):
+            for sid in cand["pm25"]:
+                try:
+                    hourly = _gios_archival_hourly(sid, start_date, end_date)
+                except Exception:
+                    continue
+                if len(hourly) >= 24:
+                    daily = hourly.resample("1D").mean().dropna()
+                    daily.index = daily.index.tz_localize(None)
+                    return daily, f"GIOŚ · {cand['station']} ({cand['km']:.1f} km)"
+    except Exception:
+        pass
+
     url = (
         f"https://air-quality-api.open-meteo.com/v1/air-quality"
         f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
@@ -528,11 +630,11 @@ def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> pd.Series:
         times = hourly.get("time") or []
         vals = hourly.get("pm2_5") or []
         if not times or not vals:
-            return pd.Series(dtype=float)
-        s = pd.Series(vals, index=pd.to_datetime(times), dtype="float")
-        return s.resample("1D").mean().dropna()
+            return pd.Series(dtype=float), ""
+        s_ = pd.Series(vals, index=pd.to_datetime(times), dtype="float")
+        return s_.resample("1D").mean().dropna(), "Open-Meteo model (GIOŚ unavailable)"
     except Exception:
-        return pd.Series(dtype=float)
+        return pd.Series(dtype=float), ""
 
 
 def compute_ijp_series(df: pd.DataFrame) -> pd.Series:
@@ -940,14 +1042,20 @@ def weekly_stats_table_html(cur: dict[str, dict], prev: dict[str, dict]) -> str:
         def num(v, d=dec):
             return "—" if v is None or pd.isna(v) else f"{v:.{d}f}"
 
-        p95_pill = delta_pill_html(
-            (st_c["p95"] - st_p["p95"]) if "p95" in st_p else None,
-            "", higher_is_better=None if col == "humidity_pct" else False,
-            suffix="", decimals=dec, fallback_text="—",
+        # Delta pills only when a previous week exists; otherwise keep cells single-line.
+        p95_pill = (
+            "<br>" + delta_pill_html(
+                st_c["p95"] - st_p["p95"], "",
+                higher_is_better=None if col == "humidity_pct" else False,
+                suffix="", decimals=dec,
+            )
+            if "p95" in st_p
+            else ""
         )
-        hrs_pill = delta_pill_html(
-            (st_c["above_h"] - st_p["above_h"]) if "above_h" in st_p else None,
-            " h", higher_is_better=False, suffix="", fallback_text="—",
+        hrs_pill = (
+            "<br>" + delta_pill_html(st_c["above_h"] - st_p["above_h"], " h", higher_is_better=False, suffix="")
+            if "above_h" in st_p
+            else ""
         )
         above_h = st_c["above_h"]
         hrs_color = "#F87171" if above_h >= 1.0 else ("#FBBF24" if above_h > 0 else "#4ADE80")
@@ -960,9 +1068,9 @@ def weekly_stats_table_html(cur: dict[str, dict], prev: dict[str, dict]) -> str:
             <td style="padding:8px 10px; opacity:0.7; font-size:0.8rem; white-space:nowrap;">{thr_txt}</td>
             <td {td}>{num(st_c['mean'])}</td>
             <td {td}>{num(st_c['median'])}</td>
-            <td {td}><b>{num(st_c['p95'])}</b><br>{p95_pill}</td>
+            <td {td}><b>{num(st_c["p95"])}</b>{p95_pill}</td>
             <td {td}>{num(st_c['max'])}</td>
-            <td {td}><b style="color:{hrs_color};">{above_h:.1f} h</b><br>{hrs_pill}</td>
+            <td {td}><b style="color:{hrs_color};">{above_h:.1f} h</b>{hrs_pill}</td>
             <td {td}>{share}</td>
             <td {td}>{longest}</td>
             </tr>"""
@@ -975,6 +1083,18 @@ def weekly_stats_table_html(cur: dict[str, dict], prev: dict[str, dict]) -> str:
         '<table style="width:100%; border-collapse:collapse; font-size:0.88rem; font-variant-numeric:tabular-nums;">'
         f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
+
+
+# One color scale for particulate matter in every heatmap: green (clean) → red (polluted),
+# anchored at 0 so the same color always means the same concentration.
+PM_COLORSCALE = [
+    [0.0, "#166534"],
+    [0.25, "#22C55E"],
+    [0.5, "#EAB308"],
+    [0.75, "#F97316"],
+    [1.0, "#EF4444"],
+]
+PM_SCALE_MAX = {"pm25_app": 35.0, "pm10_app": 50.0}  # minimum top of the scale (µg/m³)
 
 
 def build_calendar_heatmap(cur_df: pd.DataFrame) -> go.Figure:
@@ -1037,15 +1157,9 @@ def build_calendar_heatmap(cur_df: pd.DataFrame) -> go.Figure:
             texttemplate="%{text}",
             hovertext=hover_grid,
             hoverinfo="text",
-            colorscale=[
-                [0.0, "#166534"],
-                [0.25, "#22C55E"],
-                [0.5, "#EAB308"],
-                [0.75, "#F97316"],
-                [1.0, "#EF4444"],
-            ],
+            colorscale=PM_COLORSCALE,
             zmin=0,
-            zmax=max(35.0, float(np.nanmax(z)) if np.isfinite(z).any() else 35.0),
+            zmax=max(PM_SCALE_MAX["pm25_app"], float(np.nanmax(z)) if np.isfinite(z).any() else 0.0),
             colorbar=dict(title="µg/m³"),
             xgap=4,
             ygap=4,
@@ -1062,8 +1176,8 @@ def build_calendar_heatmap(cur_df: pd.DataFrame) -> go.Figure:
 
 
 ROUTINE_METRIC_OPTIONS = {
-    "pm25_app": ("PM2.5 (µg/m³)", "µg/m³", "Turbo", ".1f"),
-    "pm10_app": ("PM10 (µg/m³)", "µg/m³", "Turbo", ".1f"),
+    "pm25_app": ("PM2.5 (µg/m³)", "µg/m³", PM_COLORSCALE, ".1f"),
+    "pm10_app": ("PM10 (µg/m³)", "µg/m³", PM_COLORSCALE, ".1f"),
     "voc_app": ("VOC (index)", "index", "YlOrRd", ".1f"),
     "nox_app": ("NO₂ (index)", "index", "YlOrRd", ".1f"),
     "hcho_app": ("Formaldehyde (mg/m³)", "mg/m³", "Viridis", ".3f"),
@@ -1117,6 +1231,11 @@ def build_routine_heatmap(cur_df: pd.DataFrame, col: str) -> go.Figure:
             colorscale=cscale,
             colorbar=dict(title=unit),
             hoverongaps=False,
+            **(
+                dict(zmin=0, zmax=max(PM_SCALE_MAX[col], float(np.nanmax(piv.values)) if piv.notna().any().any() else 0.0))
+                if col in PM_SCALE_MAX
+                else {}
+            ),
         )
     )
     fig.update_yaxes(autorange="reversed")
@@ -2080,7 +2199,7 @@ def _merge_flag_intervals(
 
 def render_air_quality_breakdown(view: pd.DataFrame):
     """Render 5 pollutant donut cards (Good/Moderate/Bad+) + equal-height Dominant Pollution section."""
-    st.subheader(":material/analytics: Air quality breakdown (MyDyson scales)")
+    section_header("chart", "Air quality breakdown (MyDyson scales)")
 
     cols = st.columns(len(CORE_POLLUTANTS))
     for box, col in zip(cols, CORE_POLLUTANTS):
@@ -2177,7 +2296,7 @@ def render_air_quality_breakdown(view: pd.DataFrame):
                     """
                 )
 
-    st.subheader(":material/pie_chart: Dominant pollution")
+    section_header("pie", "Dominant pollution")
     valid_core = view[CORE_POLLUTANTS].dropna(how="all")
     if valid_core.empty:
         st.info("No pollutant readings available in the selected range.")
@@ -2624,7 +2743,7 @@ def render_event_timeline(view: pd.DataFrame):
     """Render clean multi-swimlane Event Timeline synchronized with the top calendar range."""
     tl_h1, tl_h2 = st.columns([2.6, 1.0], vertical_alignment="center")
     with tl_h1:
-        st.subheader(":material/timeline: Event timeline")
+        section_header("timeline", "Event timeline")
     with tl_h2:
         with st.popover(":material/tune: Spike thresholds", use_container_width=True):
             t_pm25 = st.number_input("PM2.5 threshold (µg/m³)", min_value=1.0, value=15.0, step=1.0)
@@ -2885,15 +3004,7 @@ def dashboard():
 
         hdr_l, hdr_r = st.columns([2.2, 1.8], vertical_alignment="center")
         with hdr_l:
-            render_html(
-                f"""
-                <div style="margin:4px 0;">
-                    <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.65rem; font-weight:800; letter-spacing:0.02em;">
-                        {svg("pulse", 21)} RIGHT NOW
-                    </span>
-                </div>
-                """
-            )
+            section_header("pulse", "Right now")
         with hdr_r:
             hr_txt, hr_gear = st.columns([3.2, 0.8], vertical_alignment="center")
             with hr_txt:
@@ -3135,12 +3246,16 @@ def dashboard():
                 out_pm10_s = f"{outdoor['pm10']:.0f}" if outdoor.get("pm10") is not None else "—"
                 out_t_s = f"{outdoor['temp_c']:.1f}°C" if outdoor.get("temp_c") is not None else "—"
                 out_h_s = f"{outdoor['humidity_pct']:.0f}%" if outdoor.get("humidity_pct") is not None else "—"
-                st_tag = outdoor.get("station_name") or "GIOŚ"
-                delta_s = (
-                    f"{st_tag} · ΔPM2.5 {vent['pm25_delta']:+.0f}"
-                    if vent["pm25_delta"] is not None
-                    else st_tag
-                )
+                if outdoor.get("source") == "gios":
+                    out_title = f"Outdoor · {gios_short_name(outdoor.get('station_name'))}"
+                    m_at = outdoor.get("measured_at")
+                    st_tag = f"GIOŚ {outdoor.get('station_km', 0):.1f} km" + (
+                        f" · {m_at.strftime('%H:%M')}" if m_at is not None else ""
+                    )
+                else:
+                    out_title = "Outdoor · model estimate"
+                    st_tag = "Open-Meteo (GIOŚ unavailable)"
+                delta_s = st_tag
                 out_bg = vent["color"]
                 out_text = "#FFFFFF" if out_bg == "#EF4444" else "#0B1220"
                 render_html(
@@ -3148,7 +3263,7 @@ def dashboard():
                     <div style="background:{out_bg}; color:{out_text}; border:1px solid rgba(255,255,255,0.18); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between; box-shadow:0 4px 14px {out_bg}44;">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                             <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:700; opacity:0.9;">
-                                {svg("outdoor", 16)}Outdoor (Wilanów)
+                                {svg("outdoor", 16)}{out_title}
                             </span>
                             <span style="font-size:0.73rem; font-weight:800; color:{out_text}; background:rgba(0,0,0,0.15); padding:2px 8px; border-radius:999px;">
                                 {vent['label']}
@@ -3171,7 +3286,7 @@ def dashboard():
                     <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:132px; display:flex; flex-direction:column; justify-content:space-between;">
                         <div style="display:flex; justify-content:space-between; align-items:center;">
                             <span style="display:inline-flex; align-items:center; gap:7px; font-size:0.88rem; font-weight:600; opacity:0.9;">
-                                {svg("outdoor", 16)}Outdoor (Wilanów)
+                                {svg("outdoor", 16)}Outdoor
                             </span>
                             <span style="font-size:0.73rem; font-weight:700; color:#94A3B8; background:rgba(255,255,255,0.06); padding:2px 8px; border-radius:999px;">
                                 Offline
@@ -3186,15 +3301,7 @@ def dashboard():
         st.divider()
 
         # --- CURRENT STATE ---
-        render_html(
-            f"""
-            <div style="margin-bottom:10px;">
-                <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.45rem; font-weight:800; letter-spacing:0.02em;">
-                    {svg("sliders", 19)} CURRENT STATE
-                </span>
-            </div>
-            """
-        )
+        section_header("sliders", "Current state")
 
         pwr = fmt_raw(last.get("fpwr"))
         fnsp = fmt_raw(last.get("fnsp"))
@@ -3268,7 +3375,7 @@ def dashboard():
                 )
                 render_html(
                     f"""
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; min-height:108px;">
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; min-height:124px;">
                         {ring}
                         <div style="flex:1.2; min-width:0;">
                             <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
@@ -3314,7 +3421,7 @@ def dashboard():
             )
             render_html(
                 f"""
-                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; min-height:108px;">
+                <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:14px; min-height:124px;">
                     {wt_ring}
                     <div style="flex:1.2; min-width:0;">
                         <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
@@ -3338,7 +3445,7 @@ def dashboard():
                 dc_ring = circular_gauge_html(dc["pct"], f"{dc['cdrr_min']}m", "left", dc["color"])
                 render_html(
                     f"""
-                    <div style="background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.45); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
+                    <div style="background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.45); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:124px;">
                         {dc_ring}
                         <div style="flex:1; min-width:0;">
                             <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:700; color:#38BDF8; margin-bottom:3px;">
@@ -3359,7 +3466,7 @@ def dashboard():
                 dc_ring = circular_gauge_html(dc["pct"], f"{dc['current_h']:.0f}h", f"{dc['pct']:.0f}%", dc["color"])
                 render_html(
                     f"""
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:124px;">
                         {dc_ring}
                         <div style="flex:1; min-width:0;">
                             <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:600; opacity:0.8; margin-bottom:3px;">
@@ -3379,7 +3486,7 @@ def dashboard():
             else:
                 render_html(
                     f"""
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:108px;">
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:14px 16px; min-height:124px;">
                         <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; opacity:0.72;">
                             {svg("clean", 15)} <span>Deep Clean Cycle</span>
                         </div>
@@ -3392,17 +3499,11 @@ def dashboard():
 
         # --- QUICK SUMMARY (LAST 24H) WITH KPI PILLS & DELTAS ---
         qs = build_quick_summary(df)
-        render_html(
-            f"""
-            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; margin-bottom:10px;">
-                <span style="display:inline-flex; align-items:center; gap:10px; font-size:1.45rem; font-weight:800; letter-spacing:0.02em;">
-                    {svg("sparkles", 19)} QUICK SUMMARY
-                </span>
-                <span style="font-size:0.82rem; opacity:0.65;">
-                    Trailing {qs['span_hours']:.1f}h window {"(with 24h comparison)" if qs['has_prev'] else "(building 48h baseline)"}
-                </span>
-            </div>
-            """
+        section_header(
+            "sparkles",
+            "Quick summary",
+            f"Trailing {qs['span_hours']:.1f}h window "
+            + ("(with 24h comparison)" if qs["has_prev"] else "(building 48h baseline)"),
         )
 
         q_cols = st.columns(5)
@@ -3465,7 +3566,7 @@ def dashboard():
                 run_ai = h_ai2.button("Generate AI Briefing", use_container_width=True)
 
                 env_key = os.environ.get("OPENROUTER_API_KEY", "")
-                with st.expander("Model & API key settings", expanded=not bool(env_key)):
+                with st.expander("Model & API key settings", expanded=False):
                     cfg1, cfg2 = st.columns([1.3, 1.0])
                     chosen_preset = cfg1.selectbox("Free model", FREE_MODEL_PRESETS, index=0)
                     api_key_input = cfg2.text_input(
@@ -3482,7 +3583,7 @@ def dashboard():
 
                 if run_ai:
                     if not api_key_input.strip():
-                        st.error("Add your OpenRouter API key above (or export OPENROUTER_API_KEY).")
+                        st.error("Add your OpenRouter API key in **Model & API key settings** (or export OPENROUTER_API_KEY).")
                     else:
                         with st.spinner("Analyzing 24h digest..."):
                             try:
@@ -3504,6 +3605,7 @@ def dashboard():
                 else:
                     st.caption(
                         "Click **Generate AI Briefing** to synthesize sensor correlations from the compact 24h digest (uses 1 free API call only when clicked)."
+                        + ("" if api_key_input.strip() else " No API key set yet — add one under **Model & API key settings**.")
                     )
 
     # ==========================================================================
@@ -3761,7 +3863,7 @@ def dashboard():
             st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
 
             # --- 2. DISTRIBUTION + THRESHOLD TABLE ---
-            st.subheader(":material/table_chart: Percentiles & time beyond threshold")
+            section_header("table", "Percentiles & time beyond threshold")
             st.caption(
                 "P95 = the level 95% of readings stay below — how bad the worse moments get, without one-off sensor blips. "
                 "Hours beyond = time above the WHO / strict limit (humidity: outside the healthy band). "
@@ -3774,7 +3876,7 @@ def dashboard():
             # --- 3. DAILY CHARTS ---
             wc_l, wc_r = st.columns([1.15, 1.0])
             with wc_l:
-                st.subheader(":material/timer: Hours beyond threshold per day")
+                section_header("timer", "Hours beyond threshold per day")
                 hrs_fig = build_weekly_hours_chart(wk_df)
                 if hrs_fig is not None:
                     st.plotly_chart(hrs_fig, use_container_width=True, config={"displayModeBar": False})
@@ -3782,7 +3884,8 @@ def dashboard():
                     st.info("No metric data for this week.")
             with wc_r:
                 dd_h1, dd_h2 = st.columns([1.5, 1.0], vertical_alignment="center")
-                dd_h1.subheader(":material/stacked_bar_chart: Daily P95 vs median")
+                with dd_h1:
+                    section_header("bars", "Daily P95 vs median")
                 dist_options = [c for c, *_ in WEEKLY_METRICS if c in wk_stats]
                 dist_col = dd_h2.selectbox(
                     "Metric",
@@ -3929,10 +4032,11 @@ def dashboard():
         # --- 2. ENGLISH IJP (0–6) BAR CHARTS ---
         ijp_dist_fig, ijp_daily_fig, ijp_stats = build_ijp_charts(cur_df)
         if ijp_dist_fig is not None and ijp_daily_fig is not None:
-            ijp_hdr_l, ijp_hdr_r = st.columns([2.2, 1.8], vertical_alignment="center")
-            ijp_hdr_l.subheader(":material/bar_chart: Air Quality Index (IJP 0–6)")
-            ijp_hdr_r.caption(
-                f"Mean IJP: **{ijp_stats['mean_ijp']:.2f}** · Dominant class: **{ijp_stats['dominant_level']}** ({ijp_stats['dominant_pct']:.1f}%)"
+            section_header(
+                "bars",
+                "Air Quality Index (IJP 0–6)",
+                f"Mean IJP: <b>{ijp_stats['mean_ijp']:.2f}</b> · Dominant class: "
+                f"<b>{ijp_stats['dominant_level']}</b> ({ijp_stats['dominant_pct']:.1f}%)",
             )
             ijp_c1, ijp_c2 = st.columns([1.05, 1.25])
             with ijp_c1:
@@ -3947,12 +4051,13 @@ def dashboard():
         # --- 3. CALENDAR HEATMAP + ROUTINE PATTERN HEATMAP (ALL METRICS) ---
         hm_l, hm_r = st.columns([1.05, 1.25])
         with hm_l:
-            st.subheader(":material/calendar_month: Daily PM2.5 calendar")
+            section_header("calendar", "Daily PM2.5 calendar")
             st.plotly_chart(build_calendar_heatmap(cur_df), use_container_width=True, config={"displayModeBar": False})
 
         with hm_r:
             rh_hdr1, rh_hdr2 = st.columns([1.45, 1.05], vertical_alignment="center")
-            rh_hdr1.subheader(":material/schedule: Routine by hour & weekday")
+            with rh_hdr1:
+                section_header("clock", "Routine by hour & weekday")
             routine_metric = rh_hdr2.selectbox(
                 "Routine metric",
                 options=list(ROUTINE_METRIC_OPTIONS.keys()),
@@ -3966,24 +4071,20 @@ def dashboard():
                 config={"displayModeBar": False},
             )
 
-        # --- 4. INDOOR VS OUTDOOR PM2.5 (WILANÓW, WARSAW) ---
-        st.subheader(":material/air: Indoor vs. Outdoor PM2.5 (Wilanów, Warsaw)")
+        # --- 4. INDOOR VS OUTDOOR PM2.5 (NEAREST GIOŚ STATION) ---
         in_daily = cur_df["pm25_app"].resample("1D").mean().dropna() if "pm25_app" in cur_df.columns else pd.Series(dtype=float)
+        out_daily, out_source = pd.Series(dtype=float), ""
         if not in_daily.empty:
-            s_d = in_daily.index.min().strftime("%Y-%m-%d")
-            e_d = in_daily.index.max().strftime("%Y-%m-%d")
-            out_daily = fetch_outdoor_daily_pm25(s_d, e_d)
-            outdoor_live = fetch_outdoor_warsaw()
-            gios_station = (outdoor_live or {}).get("station_name") or "GIOŚ Wilanów"
+            in_daily.index = in_daily.index.tz_localize(None)  # Warsaw-local calendar days
+            out_daily, out_source = fetch_outdoor_daily_pm25(
+                in_daily.index.min().strftime("%Y-%m-%d"), in_daily.index.max().strftime("%Y-%m-%d")
+            )
+        section_header("wind", "Indoor vs. outdoor PM2.5", f"Outdoor: {out_source}" if out_source else "")
 
+        if not in_daily.empty:
             in_mean = float(in_daily.mean())
             if not out_daily.empty:
-                aligned = pd.DataFrame(
-                    {
-                        "indoor": in_daily.tz_localize(None),
-                        "outdoor": out_daily,
-                    }
-                ).dropna()
+                aligned = pd.DataFrame({"indoor": in_daily, "outdoor": out_daily}).dropna()
                 out_mean = float(aligned["outdoor"].mean()) if not aligned.empty else float(out_daily.mean())
                 in_aligned_mean = float(aligned["indoor"].mean()) if not aligned.empty else in_mean
                 reduction_pct = ((out_mean - in_aligned_mean) / out_mean * 100.0) if out_mean > 0 else 0.0
@@ -3997,36 +4098,35 @@ def dashboard():
                 else:
                     worst_txt = "—"
 
+                is_model = out_source.startswith("Open-Meteo")
                 io_cols = st.columns(4)
                 io_cards = [
                     (
                         "Mean Indoor PM2.5",
                         f"{in_mean:.1f} µg/m³",
                         delta_pill_html(round(in_aligned_mean - out_mean, 1), " µg/m³", higher_is_better=False, suffix="vs outdoor"),
-                        "Dyson PH2 sensor",
+                        "Dyson PH2 sensor · daily mean",
                     ),
                     (
                         "Mean Outdoor PM2.5",
                         f"{out_mean:.1f} µg/m³",
-                        delta_pill_html(None, fallback_text=f"Nearest: {gios_station}"),
-                        "Wilanów daily mean",
+                        info_tag_html("Model estimate" if is_model else "Measured · GIOŚ"),
+                        out_source,
                     ),
                     (
                         "Filtration Protection",
-                        f"{reduction_pct:+.0f}%",
-                        delta_pill_html(
-                            round(-reduction_pct, 0),
-                            "%",
-                            higher_is_better=False,
-                            suffix="indoor vs out",
-                            decimals=0,
+                        (
+                            f"{reduction_pct:.0f}% cleaner inside"
+                            if reduction_pct >= 0
+                            else f"{-reduction_pct:.0f}% dirtier inside"
                         ),
-                        f"I/O ratio: {io_ratio:.2f}" if pd.notna(io_ratio) else "",
+                        info_tag_html(f"I/O ratio {io_ratio:.2f}" if pd.notna(io_ratio) else "I/O ratio —"),
+                        "Indoor ÷ outdoor; lower is better",
                     ),
                     (
                         "Peak Outdoor Smog Day",
                         worst_txt,
-                        delta_pill_html(None, fallback_text="WHO 24h limit: 15 µg/m³"),
+                        info_tag_html("WHO 24h limit: 15 µg/m³"),
                         "Outdoor peak vs indoor",
                     ),
                 ]
@@ -4036,26 +4136,33 @@ def dashboard():
 
                 st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
+            # One category per calendar day: bar and point sit on the same day, no hour ticks.
+            days = in_daily.index.union(out_daily.index) if not out_daily.empty else in_daily.index
+            day_labels = [d.strftime("%a %d %b") for d in days]
+            # out_source looks like "GIOŚ · Warszawa, ul. Wokalna (3.9 km)" or "Open-Meteo model (…)"
+            out_station = out_source.split(" · ", 1)[1].rsplit(" (", 1)[0] if out_source.startswith("GIOŚ") else ""
+            out_legend = f"Outdoor PM2.5 ({gios_short_name(out_station)})" if out_station else "Outdoor PM2.5 (model)"
             io_fig = go.Figure()
             if not out_daily.empty:
                 io_fig.add_trace(
                     go.Bar(
-                        x=out_daily.index,
-                        y=out_daily.values,
-                        name="Outdoor PM2.5 (Wilanów)",
+                        x=day_labels,
+                        y=out_daily.reindex(days).values,
+                        name=out_legend,
                         marker=dict(color="rgba(249, 115, 22, 0.35)", line=dict(color="#F97316", width=1)),
-                        hovertemplate="Outdoor PM2.5: %{y:.1f} µg/m³<extra></extra>",
+                        hovertemplate="Outdoor: %{y:.1f} µg/m³<extra></extra>",
                     )
                 )
             io_fig.add_trace(
                 go.Scatter(
-                    x=in_daily.index.tz_localize(None),
-                    y=in_daily.values,
+                    x=day_labels,
+                    y=in_daily.reindex(days).values,
                     mode="lines+markers",
                     name="Indoor PM2.5 (Dyson)",
                     line=dict(color="#22C55E", width=2.8),
                     marker=dict(size=6, color="#22C55E", line=dict(color="#0B1220", width=1)),
-                    hovertemplate="Indoor PM2.5: %{y:.1f} µg/m³<extra></extra>",
+                    connectgaps=True,
+                    hovertemplate="Indoor: %{y:.1f} µg/m³<extra></extra>",
                 )
             )
             io_fig.add_hline(
@@ -4068,14 +4175,10 @@ def dashboard():
                 annotation_font_size=10,
             )
             if out_daily.empty:
-                st.caption("Outdoor historical PM2.5 unavailable (offline or timed out); showing indoor daily mean only.")
+                st.caption("Outdoor PM2.5 history unavailable (GIOŚ and Open-Meteo unreachable); showing indoor daily mean only.")
 
-            io_fig.update_yaxes(
-                title="PM2.5 (µg/m³)",
-                gridcolor="rgba(148,163,184,0.12)",
-                zeroline=False,
-            )
-            io_fig.update_xaxes(gridcolor="rgba(148,163,184,0.10)")
+            io_fig.update_yaxes(title="PM2.5 (µg/m³)", gridcolor="rgba(148,163,184,0.12)", zeroline=False, rangemode="tozero")
+            io_fig.update_xaxes(type="category", tickfont=dict(size=11))
             io_fig.update_layout(
                 height=280,
                 margin=dict(l=10, r=10, t=28, b=10),
@@ -4087,7 +4190,7 @@ def dashboard():
             st.plotly_chart(io_fig, use_container_width=True, config={"displayModeBar": False})
 
         # --- 5. TOP POLLUTION EPISODES + RECOVERY LEADERBOARD ---
-        st.subheader(":material/bolt: Top pollution episodes & recovery")
+        section_header("zap", "Top pollution episodes & recovery")
         ep_frames = []
         for ep_col, ep_thr in [("pm25_app", 15.0), ("voc_app", 4.0), ("pm10_app", 45.0)]:
             if ep_col in cur_df.columns and cur_df[ep_col].notna().any():
