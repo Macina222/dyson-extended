@@ -128,6 +128,139 @@ FREE_MODEL_PRESETS = [
     "liquid/lfm-2.5-2.6b:free",
 ]
 
+# Persistent user settings (outside the repo so the API key never lands in git)
+SETTINGS_FILE = Path.home() / ".config" / "dyson-extended" / "settings.json"
+SPARKLINE_WINDOWS = ["3h", "6h", "12h", "24h"]
+SPIKE_THRESHOLD_FIELDS = [
+    # (column, label, min, step, format)
+    ("pm25_app", "PM2.5 (µg/m³)", 1.0, 1.0, "%.0f"),
+    ("pm10_app", "PM10 (µg/m³)", 1.0, 1.0, "%.0f"),
+    ("voc_app", "VOC (index)", 0.5, 0.5, "%.1f"),
+    ("nox_app", "NO₂ (index)", 0.5, 0.5, "%.1f"),
+    ("hcho_app", "HCHO (mg/m³)", 0.005, 0.005, "%.3f"),
+]
+DEFAULT_SETTINGS = {
+    "sparkline_window": "6h",
+    "room_volume_m3": 45.0,
+    "temp_comfort": (19.0, 24.0),
+    "dew_comfort": (7.0, 12.0),
+    "thr_pm25_app": 15.0,
+    "thr_pm10_app": 45.0,
+    "thr_voc_app": 4.0,
+    "thr_nox_app": 4.0,
+    "thr_hcho_app": 0.098,
+    "ai_model": FREE_MODEL_PRESETS[0],
+    "ai_base_url": os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+}
+
+
+# The OpenRouter key lives in the project's .env (gitignored), not in settings.json.
+ENV_FILE = Path(__file__).with_name(".env")
+API_KEY_VAR = "OPENROUTER_API_KEY"
+
+
+def read_env_file() -> dict[str, str]:
+    out: dict[str, str] = {}
+    try:
+        lines = ENV_FILE.read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.removeprefix("export ").split("=", 1)
+        out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def write_env_value(key: str, value: str) -> None:
+    """Set (or remove, when empty) one KEY=value line, keeping the rest of .env intact."""
+    try:
+        lines = ENV_FILE.read_text().splitlines()
+    except OSError:
+        lines = []
+    kept = [
+        ln for ln in lines
+        if not (ln.strip().removeprefix("export ").split("=", 1)[0].strip() == key and "=" in ln)
+    ]
+    if value:
+        kept.append(f"{key}={value}")
+    tmp = ENV_FILE.with_suffix(".tmp")
+    tmp.write_text("\n".join(kept) + ("\n" if kept else ""))
+    os.chmod(tmp, 0o600)
+    tmp.replace(ENV_FILE)
+
+
+def effective_api_key() -> str:
+    """Key typed in Settings (= .env) first, then the shell environment."""
+    return st.session_state.get("cfg_ai_api_key", "").strip() or os.environ.get(API_KEY_VAR, "")
+
+
+def _coerce_setting(name: str, raw, default):
+    """Validate one stored value against its default's type; fall back to the default."""
+    try:
+        if isinstance(default, tuple):
+            lo, hi = (float(v) for v in raw)
+            return (min(lo, hi), max(lo, hi))
+        if isinstance(default, float):
+            return float(raw)
+        if name == "sparkline_window":
+            return raw if raw in SPARKLINE_WINDOWS else default
+        if name == "ai_model":
+            return raw if raw in FREE_MODEL_PRESETS else default
+        return str(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def load_settings() -> dict:
+    stored = {}
+    try:
+        stored = json.loads(SETTINGS_FILE.read_text())
+    except (OSError, ValueError):
+        pass
+    if not isinstance(stored, dict):
+        stored = {}
+    return {k: _coerce_setting(k, stored[k], d) if k in stored else d for k, d in DEFAULT_SETTINGS.items()}
+
+
+def save_settings(values: dict) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    payload = {k: list(v) if isinstance(v, tuple) else v for k, v in values.items()}
+    tmp.write_text(json.dumps(payload, indent=2))
+    os.chmod(tmp, 0o600)
+    tmp.replace(SETTINGS_FILE)
+
+
+def init_settings_state() -> None:
+    """Seed widget keys (cfg_*) from disk once per browser session."""
+    if st.session_state.get("cfg_loaded"):
+        return
+    values = load_settings()
+    for k, v in values.items():
+        st.session_state[f"cfg_{k}"] = v
+    st.session_state["cfg_saved"] = dict(values)
+    env_key = read_env_file().get(API_KEY_VAR, "")
+    st.session_state["cfg_ai_api_key"] = env_key
+    st.session_state["cfg_env_key_saved"] = env_key
+    st.session_state["cfg_loaded"] = True
+
+
+def current_settings() -> dict:
+    out = {}
+    for k, d in DEFAULT_SETTINGS.items():
+        v = st.session_state.get(f"cfg_{k}", d)
+        out[k] = d if v is None else (tuple(v) if isinstance(d, tuple) else v)
+    return out
+
+
+def reset_settings_cb() -> None:
+    # The API key is deliberately kept: reset only touches settings.json values.
+    for k, v in DEFAULT_SETTINGS.items():
+        st.session_state[f"cfg_{k}"] = v
+
 st.set_page_config(page_title="Dyson Extended", layout="wide")
 
 st.markdown(
@@ -2739,28 +2872,12 @@ def detect_timeline_events(view: pd.DataFrame, spike_thresholds: dict[str, float
     return events
 
 
-def render_event_timeline(view: pd.DataFrame):
+def render_event_timeline(view: pd.DataFrame, thresholds: dict[str, float]):
     """Render clean multi-swimlane Event Timeline synchronized with the top calendar range."""
-    tl_h1, tl_h2 = st.columns([2.6, 1.0], vertical_alignment="center")
-    with tl_h1:
-        section_header("timeline", "Event timeline")
-    with tl_h2:
-        with st.popover(":material/tune: Spike thresholds", use_container_width=True):
-            t_pm25 = st.number_input("PM2.5 threshold (µg/m³)", min_value=1.0, value=15.0, step=1.0)
-            t_pm10 = st.number_input("PM10 threshold (µg/m³)", min_value=1.0, value=45.0, step=1.0)
-            t_voc = st.number_input("VOC threshold (index)", min_value=0.5, value=4.0, step=0.5)
-            t_nox = st.number_input("NO₂ threshold (index)", min_value=0.5, value=4.0, step=0.5)
-            t_hcho = st.number_input(
-                "HCHO threshold (mg/m³)", min_value=0.005, value=0.098, step=0.005, format="%.3f"
-            )
-
-    thresholds = {
-        "pm25_app": t_pm25,
-        "pm10_app": t_pm10,
-        "voc_app": t_voc,
-        "nox_app": t_nox,
-        "hcho_app": t_hcho,
-    }
+    thr_txt = " · ".join(
+        f"{label.split(' ')[0]} {fmt % thresholds[col]}" for col, label, _, _, fmt in SPIKE_THRESHOLD_FIELDS
+    )
+    section_header("timeline", "Event timeline", f"Spike thresholds: {thr_txt} · edit in Settings")
 
     all_events = detect_timeline_events(view, thresholds)
 
@@ -2940,6 +3057,145 @@ def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFram
     return pd.DataFrame(events)
 
 
+def run_diagnose() -> None:
+    diag_path = Path(__file__).with_name("diagnose.py")
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(diag_path), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        st.session_state["diagnose_report"] = json.loads(proc.stdout)
+    except Exception as exc:
+        st.session_state["diagnose_report"] = {"error": str(exc)}
+
+
+def render_settings_tab() -> None:
+    """Global settings; every change is written to SETTINGS_FILE right away."""
+    section_header("sliders", "Settings", f"Saved automatically to <code>~/{SETTINGS_FILE.relative_to(Path.home())}</code>")
+
+    c_left, c_right = st.columns(2, gap="large")
+    with c_left:
+        with st.container(border=True):
+            section_header("pulse", "Overview display & room")
+            st.segmented_control(
+                "Sparkline window (Right now / Current state)",
+                options=SPARKLINE_WINDOWS,
+                selection_mode="single",
+                key="cfg_sparkline_window",
+            )
+            st.number_input(
+                "Room volume (m³)",
+                min_value=10.0,
+                max_value=250.0,
+                step=5.0,
+                key="cfg_room_volume_m3",
+                help="Used for the air-changes-per-hour (ACH) estimate.",
+            )
+        with st.container(border=True):
+            section_header("thermometer", "Comfort ranges")
+            st.slider("Temperature comfort (°C)", 15.0, 28.0, step=0.5, key="cfg_temp_comfort")
+            st.slider(
+                "Humidity: dew point range (°C)",
+                2.0,
+                18.0,
+                step=0.5,
+                key="cfg_dew_comfort",
+                help="7–12 °C tracks Dyson's auto humidity target (~45–50% at 21–22 °C).",
+            )
+    with c_right:
+        with st.container(border=True):
+            section_header("timeline", "Spike thresholds", "Event timeline")
+            t_cols = st.columns(len(SPIKE_THRESHOLD_FIELDS))
+            for t_col, (col, label, vmin, vstep, fmt) in zip(t_cols, SPIKE_THRESHOLD_FIELDS):
+                t_col.number_input(label, min_value=vmin, step=vstep, format=fmt, key=f"cfg_thr_{col}")
+        with st.container(border=True):
+            section_header("sparkles", "AI Briefing")
+            a1, a2 = st.columns([1.3, 1.0])
+            a1.selectbox("Free model", FREE_MODEL_PRESETS, key="cfg_ai_model")
+            a2.text_input(
+                "OpenRouter API key",
+                type="password",
+                placeholder="sk-or-v1-...",
+                key="cfg_ai_api_key",
+                help=f"Saved as {API_KEY_VAR} in {ENV_FILE.name} next to app.py (gitignored, chmod 600). Leave empty to use the shell environment.",
+            )
+            st.text_input("Base URL", key="cfg_ai_base_url")
+            if st.session_state.get("cfg_ai_api_key", "").strip():
+                st.caption(f"Key stored in `{ENV_FILE}`.")
+            elif os.environ.get(API_KEY_VAR):
+                st.caption(f"Using `{API_KEY_VAR}` from the shell environment.")
+            else:
+                st.caption("No API key set — AI Briefing is disabled until you add one.")
+
+    with st.container(border=True):
+        p_l, p_r = st.columns([3.0, 1.0], vertical_alignment="center")
+        with p_l:
+            section_header("shield", "Pipeline health")
+            st.caption("Checks Tailscale, collector API, Termux SSH, Syncthing CSV freshness and Streamlit.")
+        p_r.button("Diagnose setup", use_container_width=True, key="diagnose_setup_btn", on_click=run_diagnose)
+    if "diagnose_report" in st.session_state:
+        rep = st.session_state["diagnose_report"]
+        with st.container(border=True):
+            d_hdr_l, d_hdr_r = st.columns([4.0, 1.0], vertical_alignment="center")
+            if "error" in rep:
+                d_hdr_l.error(f"Diagnostics failed: {rep['error']}")
+            else:
+                checks = rep.get("checks", [])
+                fails = sum(1 for c in checks if c.get("status") == "FAIL")
+                warns = sum(1 for c in checks if c.get("status") == "WARN")
+                ts_str = rep.get("timestamp", "")[:19].replace("T", " ")
+                if fails == 0 and warns == 0:
+                    d_hdr_l.markdown(f"**Pipeline Health Check** · :green[ALL SYSTEMS HEALTHY] ({ts_str})")
+                elif fails == 0:
+                    d_hdr_l.markdown(f"**Pipeline Health Check** · :orange[DEGRADED ({warns} warning)] ({ts_str})")
+                else:
+                    d_hdr_l.markdown(f"**Pipeline Health Check** · :red[UNHEALTHY ({fails} failed, {warns} warning)] ({ts_str})")
+
+                badge_colors = {"OK": "#22C55E", "WARN": "#F59E0B", "FAIL": "#EF4444", "SKIP": "#94A3B8"}
+                rows_html = []
+                for c in checks:
+                    st_code = c.get("status", "SKIP")
+                    col = badge_colors.get(st_code, "#94A3B8")
+                    fix_html = (
+                        f"<div style='font-size:0.72rem; opacity:0.72; margin-left:56px;'>↳ Fix: <code>{c['fix']}</code></div>"
+                        if c.get("fix") and st_code in ("WARN", "FAIL")
+                        else ""
+                    )
+                    rows_html.append(
+                        f"<div style='margin:4px 0; font-size:0.82rem;'>"
+                        f"<span style='display:inline-block; width:48px; text-align:center; font-weight:700; font-size:0.72rem; color:{col}; border:1px solid {col}66; background:{col}18; border-radius:6px; padding:1px 4px; margin-right:8px;'>{st_code}</span>"
+                        f"<b>{c.get('name', '')}</b> — <span style='opacity:0.85;'>{c.get('detail', '')}</span>"
+                        f"{fix_html}</div>"
+                    )
+                render_html("".join(rows_html))
+            if d_hdr_r.button("Dismiss", key="diagnose_dismiss_btn", use_container_width=True):
+                del st.session_state["diagnose_report"]
+                st.rerun()
+
+    st.button("Reset all settings to defaults", key="cfg_reset_btn", on_click=reset_settings_cb)
+
+    values = current_settings()
+    if values != st.session_state.get("cfg_saved"):
+        try:
+            save_settings(values)
+            st.session_state["cfg_saved"] = dict(values)
+            st.toast("Settings saved", icon=":material/check:")
+        except OSError as exc:
+            st.error(f"Could not save settings: {exc}")
+
+    new_key = st.session_state.get("cfg_ai_api_key", "").strip()
+    if new_key != st.session_state.get("cfg_env_key_saved", ""):
+        try:
+            write_env_value(API_KEY_VAR, new_key)
+            st.session_state["cfg_env_key_saved"] = new_key
+            st.toast(f"API key saved to {ENV_FILE.name}" if new_key else f"API key removed from {ENV_FILE.name}",
+                     icon=":material/key:")
+        except OSError as exc:
+            st.error(f"Could not write {ENV_FILE.name}: {exc}")
+
+
 @st.fragment(run_every=60)
 def dashboard():
     if not DATA_FILE.exists():
@@ -2948,19 +3204,22 @@ def dashboard():
 
     df = load_data(DATA_FILE, DATA_FILE.stat().st_mtime)
 
-    if "temp_comfort" not in st.session_state:
-        st.session_state["temp_comfort"] = (19.0, 24.0)
-    if "dew_comfort" not in st.session_state:
-        st.session_state["dew_comfort"] = (7.0, 12.0)
-    if "room_volume_m3" not in st.session_state:
-        st.session_state["room_volume_m3"] = 45.0
+    init_settings_state()
 
-    temp_comfort = st.session_state["temp_comfort"]
-    dew_comfort = st.session_state["dew_comfort"]
-
-    tab_overview, tab_charts, tab_weekly, tab_monthly = st.tabs(
-        ["Overview", "Charts & Deep Dive", "Weekly Report", "Monthly Report"]
+    tab_overview, tab_charts, tab_weekly, tab_monthly, tab_settings = st.tabs(
+        ["Overview", "Charts & Deep Dive", "Weekly Report", "Monthly Report", "Settings"]
     )
+
+    # Settings are rendered first (tabs can be filled in any order) so every
+    # other tab in this run already sees the freshly edited values.
+    with tab_settings:
+        render_settings_tab()
+    cfg = current_settings()
+    temp_comfort = cfg["temp_comfort"]
+    dew_comfort = cfg["dew_comfort"]
+    win_choice = cfg["sparkline_window"]
+    room_vol = cfg["room_volume_m3"]
+    spike_thresholds = {col: cfg[f"thr_{col}"] for col, *_ in SPIKE_THRESHOLD_FIELDS}
 
     # ==========================================================================
     # TAB 1: OVERVIEW (RIGHT NOW + CURRENT STATE + 24H QUICK SUMMARY)
@@ -3006,88 +3265,13 @@ def dashboard():
         with hdr_l:
             section_header("pulse", "Right now")
         with hdr_r:
-            hr_txt, hr_gear = st.columns([3.2, 0.8], vertical_alignment="center")
-            with hr_txt:
-                render_html(
-                    f"""
-                    <div style="text-align:right; font-size:0.82rem; opacity:0.65;">
-                        Last reading: {last_ts_str} ({age_text})
-                    </div>
-                    """
-                )
-            with hr_gear:
-                with st.popover(":material/settings:", help="Display & room settings"):
-                    win_choice = (
-                        st.segmented_control(
-                            "Sparkline window",
-                            options=["3h", "6h", "12h", "24h"],
-                            default="6h",
-                            selection_mode="single",
-                            key="right_now_span",
-                        )
-                        or "6h"
-                    )
-                    room_vol = st.number_input(
-                        "Room volume (m³)",
-                        min_value=10.0,
-                        max_value=250.0,
-                        value=float(st.session_state["room_volume_m3"]),
-                        step=5.0,
-                        key="room_vol_input",
-                    )
-                    st.session_state["room_volume_m3"] = room_vol
-                    st.divider()
-                    if st.button("Diagnose setup", use_container_width=True, key="diagnose_setup_btn"):
-                        diag_path = Path(__file__).with_name("diagnose.py")
-                        try:
-                            proc = subprocess.run(
-                                [sys.executable, str(diag_path), "--json"],
-                                capture_output=True,
-                                text=True,
-                                timeout=25,
-                            )
-                            st.session_state["diagnose_report"] = json.loads(proc.stdout)
-                        except Exception as exc:
-                            st.session_state["diagnose_report"] = {"error": str(exc)}
-
-        if "diagnose_report" in st.session_state:
-            rep = st.session_state["diagnose_report"]
-            with st.container(border=True):
-                d_hdr_l, d_hdr_r = st.columns([4.0, 1.0], vertical_alignment="center")
-                if "error" in rep:
-                    d_hdr_l.error(f"Diagnostics failed: {rep['error']}")
-                else:
-                    checks = rep.get("checks", [])
-                    fails = sum(1 for c in checks if c.get("status") == "FAIL")
-                    warns = sum(1 for c in checks if c.get("status") == "WARN")
-                    ts_str = rep.get("timestamp", "")[:19].replace("T", " ")
-                    if fails == 0 and warns == 0:
-                        d_hdr_l.markdown(f"**Pipeline Health Check** · :green[ALL SYSTEMS HEALTHY] ({ts_str})")
-                    elif fails == 0:
-                        d_hdr_l.markdown(f"**Pipeline Health Check** · :orange[DEGRADED ({warns} warning)] ({ts_str})")
-                    else:
-                        d_hdr_l.markdown(f"**Pipeline Health Check** · :red[UNHEALTHY ({fails} failed, {warns} warning)] ({ts_str})")
-
-                    badge_colors = {"OK": "#22C55E", "WARN": "#F59E0B", "FAIL": "#EF4444", "SKIP": "#94A3B8"}
-                    rows_html = []
-                    for c in checks:
-                        st_code = c.get("status", "SKIP")
-                        col = badge_colors.get(st_code, "#94A3B8")
-                        fix_html = (
-                            f"<div style='font-size:0.72rem; opacity:0.72; margin-left:56px;'>↳ Fix: <code>{c['fix']}</code></div>"
-                            if c.get("fix") and st_code in ("WARN", "FAIL")
-                            else ""
-                        )
-                        rows_html.append(
-                            f"<div style='margin:4px 0; font-size:0.82rem;'>"
-                            f"<span style='display:inline-block; width:48px; text-align:center; font-weight:700; font-size:0.72rem; color:{col}; border:1px solid {col}66; background:{col}18; border-radius:6px; padding:1px 4px; margin-right:8px;'>{st_code}</span>"
-                            f"<b>{c.get('name', '')}</b> — <span style='opacity:0.85;'>{c.get('detail', '')}</span>"
-                            f"{fix_html}</div>"
-                        )
-                    render_html("".join(rows_html))
-                if d_hdr_r.button("Dismiss", key="diagnose_dismiss_btn", use_container_width=True):
-                    del st.session_state["diagnose_report"]
-                    st.rerun()
+            render_html(
+                f"""
+                <div style="text-align:right; font-size:0.82rem; opacity:0.65;">
+                    Last reading: {last_ts_str} ({age_text})
+                </div>
+                """
+            )
 
         if age_min > 15:
             st.warning(f"Latest reading is {age_text}. Check Termux logger or Syncthing.")
@@ -3565,25 +3749,13 @@ def dashboard():
                 h_ai1.markdown("**AI Briefing (OpenRouter Free)**")
                 run_ai = h_ai2.button("Generate AI Briefing", use_container_width=True)
 
-                env_key = os.environ.get("OPENROUTER_API_KEY", "")
-                with st.expander("Model & API key settings", expanded=False):
-                    cfg1, cfg2 = st.columns([1.3, 1.0])
-                    chosen_preset = cfg1.selectbox("Free model", FREE_MODEL_PRESETS, index=0)
-                    api_key_input = cfg2.text_input(
-                        "OpenRouter API key",
-                        value=env_key,
-                        type="password",
-                        placeholder="sk-or-v1-...",
-                        help="Reads OPENROUTER_API_KEY automatically if set in Fish shell.",
-                    )
-                    base_url_input = st.text_input(
-                        "Base URL",
-                        value=os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-                    )
+                api_key_input = effective_api_key()
+                chosen_preset = cfg["ai_model"]
+                base_url_input = cfg["ai_base_url"]
 
                 if run_ai:
                     if not api_key_input.strip():
-                        st.error("Add your OpenRouter API key in **Model & API key settings** (or export OPENROUTER_API_KEY).")
+                        st.error("Add your OpenRouter API key in **Settings → AI Briefing** (or export OPENROUTER_API_KEY).")
                     else:
                         with st.spinner("Analyzing 24h digest..."):
                             try:
@@ -3605,7 +3777,7 @@ def dashboard():
                 else:
                     st.caption(
                         "Click **Generate AI Briefing** to synthesize sensor correlations from the compact 24h digest (uses 1 free API call only when clicked)."
-                        + ("" if api_key_input.strip() else " No API key set yet — add one under **Model & API key settings**.")
+                        + ("" if api_key_input.strip() else " No API key set yet — add one in **Settings → AI Briefing**.")
                     )
 
     # ==========================================================================
@@ -3637,7 +3809,7 @@ def dashboard():
             step = r1_c3.selectbox("Average over", list(RESAMPLE), index=1)
             per_row = r1_c4.selectbox("Charts / row", [1, 2, 3], index=1)
 
-            r2_c1, r2_c2, r2_c3, r2_c4 = st.columns([2.2, 1.0, 2.0, 2.0])
+            r2_c1, r2_c2, r2_c3 = st.columns([2.2, 1.0, 4.0], vertical_alignment="bottom")
             scale_mode = r2_c1.radio(
                 "Reference bands",
                 ["MyDyson App", "WHO / Strict", "Off"],
@@ -3645,29 +3817,10 @@ def dashboard():
                 horizontal=True,
             )
             link_zoom = r2_c2.checkbox("Link zoom", value=True)
-            new_temp_comfort = r2_c3.slider(
-                "Temp comfort (°C)",
-                15.0,
-                28.0,
-                st.session_state["temp_comfort"],
-                step=0.5,
+            r2_c3.caption(
+                f"Comfort: {temp_comfort[0]:.1f}–{temp_comfort[1]:.1f} °C · dew point "
+                f"{dew_comfort[0]:.1f}–{dew_comfort[1]:.1f} °C — change in **Settings**"
             )
-            new_dew_comfort = r2_c4.slider(
-                "Humidity dew point (°C)",
-                2.0,
-                18.0,
-                st.session_state["dew_comfort"],
-                step=0.5,
-                help="7–12 °C tracks Dyson's auto humidity target (~45–50% at 21–22 °C).",
-            )
-
-            if (
-                new_temp_comfort != st.session_state["temp_comfort"]
-                or new_dew_comfort != st.session_state["dew_comfort"]
-            ):
-                st.session_state["temp_comfort"] = new_temp_comfort
-                st.session_state["dew_comfort"] = new_dew_comfort
-                st.rerun()
 
         if len(picked) != 2:
             st.info("Select an end date to display charts.")
@@ -3765,7 +3918,7 @@ def dashboard():
         st.plotly_chart(fig, use_container_width=True)
 
         render_air_quality_breakdown(view)
-        render_event_timeline(view)
+        render_event_timeline(view, spike_thresholds)
 
     # ==========================================================================
     # TAB 3: WEEKLY REPORT (P95 + HOURS BEYOND THRESHOLD)

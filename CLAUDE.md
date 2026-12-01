@@ -71,6 +71,6 @@ The file is roughly 3.7k lines, ordered top to bottom as follows:
    - `build_quick_summary`
    - Spike/event detection
    - Monthly-report builders (calendar heatmap, routine heatmap, IJP index)
-5. `dashboard()` is an `@st.fragment(run_every=60)` with three tabs: Overview, Charts & Deep Dive, and Monthly Report. Defaults for user settings such as comfort ranges and room volume are set in `st.session_state` at the top of it. The gear menu runs `diagnose.py --json` as a subprocess.
+5. `dashboard()` is an `@st.fragment(run_every=60)` with five tabs: Overview, Charts & Deep Dive, Weekly Report, Monthly Report and Settings. User settings (sparkline window, room volume, comfort ranges, spike thresholds, AI model/base URL) are defined in `DEFAULT_SETTINGS`, bound to `cfg_*` widget keys and persisted to `~/.config/dyson-extended/settings.json` (chmod 600, outside the repo). The OpenRouter key typed in Settings is written as `OPENROUTER_API_KEY` to the gitignored `.env` next to `app.py` (other lines preserved); an empty field falls back to the shell environment. The Settings tab is rendered first in code so other tabs see fresh values in the same run; it also runs `diagnose.py --json` as a subprocess.
 
 UI copy is in English. Some shell-script messages and README image alt text are in Polish.
