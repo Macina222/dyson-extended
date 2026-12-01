@@ -78,6 +78,17 @@ IJP_LEVELS = [
     (6, "6 · Hazardous", "#7E22CE"),
 ]
 
+# What each IJP class means (short paraphrase of GIOŚ health guidance)
+IJP_DESCRIPTIONS = {
+    0: "Ideal air — no restrictions for anyone.",
+    1: "Satisfactory — fine for everyone.",
+    2: "Acceptable; very sensitive people may notice it.",
+    3: "Sensitive groups (asthma, kids, elderly) should limit exposure.",
+    4: "Health effects likely — raise purification, keep windows shut.",
+    5: "Serious risk — avoid exposure, run the purifier at high speed.",
+    6: "Emergency level — find the source and ventilate it away.",
+}
+
 IJP_CUTOFFS = {
     "pm25_app": [13.0, 35.0, 55.0, 75.0, 110.0, 250.0, np.inf],
     "pm10_app": [20.0, 50.0, 80.0, 110.0, 150.0, 350.0, np.inf],
@@ -1101,8 +1112,37 @@ def compute_ijp_series(df: pd.DataFrame) -> pd.Series:
     return pd.concat(sub_indices, axis=1).max(axis=1).dropna()
 
 
+def ijp_legend_html(levels: list[dict]) -> str:
+    """All 7 IJP classes with share, time and what the class means; empty classes are dimmed."""
+    rows = []
+    for lv in levels:
+        num, name = lv["label"].split(" · ", 1)
+        has = lv["pct"] > 0
+        pct_txt = f"{lv['pct']:.1f}%" if lv["pct"] >= 0.1 else ("<0.1%" if has else "—")
+        dur = _format_duration_minutes(lv["hours"] * 60.0) if has else ""
+        bar_w = min(max(lv["pct"], 0.0), 100.0)
+        rows.append(
+            f"""
+            <div style="display:grid; grid-template-columns:26px 1fr auto; gap:2px 10px; align-items:center;
+                        padding:6px 0; border-bottom:1px solid rgba(148,163,184,0.10); opacity:{1.0 if has else 0.42};">
+                <span style="width:22px; height:22px; border-radius:6px; background:{lv['color']}; color:#0B1220;
+                             font-size:0.75rem; font-weight:800; display:flex; align-items:center; justify-content:center;">{num}</span>
+                <span style="font-size:0.84rem; font-weight:700;">{name}</span>
+                <span style="font-size:0.84rem; font-weight:700; text-align:right; white-space:nowrap;">
+                    {pct_txt} <span style="font-weight:400; opacity:0.6;">{dur}</span>
+                </span>
+                <span></span>
+                <span style="font-size:0.74rem; opacity:0.68; line-height:1.3;">{IJP_DESCRIPTIONS[lv['lvl']]}</span>
+                <span style="width:72px; height:5px; border-radius:999px; background:rgba(148,163,184,0.16); overflow:hidden; justify-self:end;">
+                    <span style="display:block; width:{bar_w:.1f}%; height:100%; background:{lv['color']};"></span>
+                </span>
+            </div>"""
+        )
+    return "".join(rows)
+
+
 def build_ijp_charts(cur_df: pd.DataFrame) -> tuple[go.Figure | None, go.Figure | None, dict]:
-    """Build English IJP (0–6) distribution bar chart and daily IJP (0–6) bar chart."""
+    """Build the IJP (0–6) time-share donut and the daily mean/peak IJP bar chart."""
     ijp_s = compute_ijp_series(cur_df)
     if ijp_s.empty:
         return None, None, {}
@@ -1117,47 +1157,52 @@ def build_ijp_charts(cur_df: pd.DataFrame) -> tuple[go.Figure | None, go.Figure 
     )
     total_h = max(float(dt_h.sum()), 1e-6)
 
-    x_labels = [lbl for _, lbl, _ in IJP_LEVELS]
-    colors = [col for _, _, col in IJP_LEVELS]
-    pcts = []
-    hours_list = []
-    text_labels = []
+    levels = []
+    for lvl, label, color in IJP_LEVELS:
+        hrs = float(dt_h[ijp_s == float(lvl)].sum())
+        levels.append({"lvl": lvl, "label": label, "color": color, "hours": hrs, "pct": hrs / total_h * 100.0})
+    pcts = [lv["pct"] for lv in levels]
+    dom = max(levels, key=lambda lv: lv["pct"])
 
-    for lvl, _, _ in IJP_LEVELS:
-        mask = ijp_s == float(lvl)
-        hrs = float(dt_h[mask].sum())
-        pct = (hrs / total_h) * 100.0
-        pcts.append(pct)
-        hours_list.append(hrs)
-        text_labels.append(f"{pct:.1f}%" if pct >= 0.5 else ("<0.5%" if pct > 0 else "0%"))
-
+    shown = [lv for lv in levels if lv["pct"] > 0]  # zero slices only clutter the ring
     dist_fig = go.Figure(
         data=[
-            go.Bar(
-                x=x_labels,
-                y=pcts,
-                marker=dict(color=colors, line=dict(color="#0B1220", width=1)),
-                text=text_labels,
-                textposition="outside",
-                cliponaxis=False,
-                customdata=hours_list,
-                hovertemplate="<b>%{x}</b><br>Share: %{y:.1f}%<br>Duration: %{customdata:.1f} h<extra></extra>",
+            go.Pie(
+                labels=[lv["label"] for lv in shown],
+                values=[lv["pct"] for lv in shown],
+                customdata=[_format_duration_minutes(lv["hours"] * 60.0) for lv in shown],
+                text=[f"{lv['pct']:.0f}%" if lv["pct"] >= 4 else "" for lv in shown],
+                textinfo="text",
+                textposition="inside",
+                insidetextorientation="horizontal",
+                hole=0.6,
+                sort=False,
+                direction="clockwise",
+                marker=dict(colors=[lv["color"] for lv in shown], line=dict(color="#0B1220", width=2)),
+                hovertemplate="<b>IJP %{label}</b><br>Share: %{value:.1f}%<br>Time: %{customdata}<extra></extra>",
             )
         ]
     )
-    y_max_pct = max(max(pcts) * 1.18, 15.0)
-    dist_fig.update_yaxes(
-        range=[0, min(112.0, y_max_pct)],
-        title="Share of period (%)",
-        gridcolor="rgba(148,163,184,0.12)",
-        zeroline=False,
-    )
-    dist_fig.update_xaxes(tickfont=dict(size=11))
+    dom_name = dom["label"].split(" · ", 1)[1]
     dist_fig.update_layout(
-        height=275,
-        margin=dict(l=10, r=10, t=20, b=10),
+        height=370,
+        margin=dict(l=10, r=10, t=10, b=10),
+        showlegend=False,
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(255,255,255,0.02)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        annotations=[
+            dict(
+                text=(
+                    f"<span style='font-size:12px;color:#94A3B8'>Mostly</span><br>"
+                    f"<b>{dom_name}</b><br>"
+                    f"<span style='font-size:12px;color:#94A3B8'>{dom['pct']:.0f}% of the time</span>"
+                ),
+                x=0.5,
+                y=0.5,
+                font=dict(size=17, color=dom["color"]),
+                showarrow=False,
+            )
+        ],
     )
 
     # Daily mean & peak IJP (0–6) bar chart
@@ -1218,6 +1263,8 @@ def build_ijp_charts(cur_df: pd.DataFrame) -> tuple[go.Figure | None, go.Figure 
         "mean_ijp": round(float(ijp_s.mean()), 2),
         "dominant_level": IJP_LEVELS[int(np.argmax(pcts))][1],
         "dominant_pct": round(float(max(pcts)), 1),
+        "levels": levels,
+        "good_pct": levels[0]["pct"] + levels[1]["pct"],
     }
     return dist_fig, daily_fig, stats
 
@@ -4701,7 +4748,7 @@ def dashboard():
 
         st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
 
-        # --- 2. ENGLISH IJP (0–6) BAR CHARTS ---
+        # --- 2. IJP (0–6): TIME-SHARE DONUT + LEGEND, DAILY CHART ---
         ijp_dist_fig, ijp_daily_fig, ijp_stats = build_ijp_charts(cur_df)
         if ijp_dist_fig is not None and ijp_daily_fig is not None:
             section_header(
@@ -4710,15 +4757,20 @@ def dashboard():
                 f"Mean IJP: <b>{ijp_stats['mean_ijp']:.2f}</b> · Dominant class: "
                 f"<b>{ijp_stats['dominant_level']}</b> ({ijp_stats['dominant_pct']:.1f}%)",
             )
-            ijp_c1, ijp_c2 = st.columns([1.05, 1.25])
+            ijp_c1, ijp_c2 = st.columns([1.0, 1.45], vertical_alignment="center")
             with ijp_c1:
-                with st.container(border=True):
-                    st.caption("Time distribution across IJP levels (0–6)")
-                    st.plotly_chart(ijp_dist_fig, use_container_width=True, config={"displayModeBar": False})
+                with st.container(border=True, height=465):
+                    st.caption(f"Share of time in each IJP class · Good or better: {ijp_stats['good_pct']:.0f}%")
+                    st.plotly_chart(
+                        ijp_dist_fig, use_container_width=True, config={"displayModeBar": False}, key="ijp_donut"
+                    )
             with ijp_c2:
-                with st.container(border=True):
-                    st.caption("Daily mean & peak IJP (0–6)")
-                    st.plotly_chart(ijp_daily_fig, use_container_width=True, config={"displayModeBar": False})
+                with st.container(border=True, height=465):
+                    st.caption("Polish Air Quality Index (GIOŚ) — worst pollutant at each reading decides the class")
+                    render_html(ijp_legend_html(ijp_stats["levels"]))
+            with st.container(border=True):
+                st.caption("Daily mean & peak IJP (0–6)")
+                st.plotly_chart(ijp_daily_fig, use_container_width=True, config={"displayModeBar": False})
 
         # --- 3. CALENDAR HEATMAP + ROUTINE PATTERN HEATMAP (ALL METRICS) ---
         hm_l, hm_r = st.columns([1.05, 1.25])
