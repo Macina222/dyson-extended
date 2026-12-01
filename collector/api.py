@@ -15,6 +15,7 @@ TZ = ZoneInfo("Europe/Warsaw")
 CANDIDATES = [
     Path(__file__).resolve().parent / "env.csv",
     Path.home() / "Dyson" / "env.csv",
+    Path.home() / "storage" / "shared" / "DysonData" / "env.csv",
     Path.home() / "storage" / "shared" / "Dyson" / "env.csv",
 ]
 
@@ -35,7 +36,7 @@ CUTOFFS = {
     "nox": [4.0, 7.0, 9.0, math.inf],
 }
 
-LABELS = {"pm25": "PM2.5", "pm10": "PM10", "voc": "VOC (LZO)", "nox": "NO2", "hcho": "HCHO"}
+LABELS = {"pm25": "PM2.5", "pm10": "PM10", "voc": "VOC", "nox": "NO2", "hcho": "HCHO"}
 UNITS = {"pm25": "µg/m³", "pm10": "µg/m³", "voc": "index", "nox": "index", "hcho": "mg/m³"}
 
 
@@ -78,6 +79,7 @@ def parse_row(r: dict) -> dict | None:
         "hume": (r.get("hume") or "").strip(),
         "msta": (r.get("msta") or "").strip(),
         "haut": (r.get("haut") or "").strip(),
+        "nmod": (r.get("nmod") or "").strip(),
         "rect": to_float(r.get("rect")),
         "humt": to_float(r.get("humt")),
         "hflr": to_float(r.get("hflr")),
@@ -181,6 +183,7 @@ def build_now_payload() -> dict:
             "power": last["fpwr"],
             "fan_speed": last["fnsp"],
             "auto_mode": last["auto"],
+            "night_mode": last["nmod"].upper() == "ON" if last["nmod"] else None,
             "humidifier_enabled": last["hume"].upper() == "HUMD",
             "mist_active": last["msta"].upper() == "HUMD",
             "auto_humidity": haut_on,
@@ -266,9 +269,10 @@ async function refresh(){
      <div class="val">${p.value ?? '—'} <span style="font-size:.75rem;font-weight:400;opacity:.65">${p.unit}</span></div></div>`
   ).join('');
   const s = d.state;
+  const nightTxt = s.night_mode == null ? '—' : (s.night_mode ? 'ON' : 'OFF');
   document.getElementById('state').innerHTML = `
     <div class="lbl" style="font-weight:700;margin-bottom:6px">PURIFIER STATE</div>
-    <div class="sub" style="opacity:.9">Power: <b>${s.power}</b> · Fan: <b>${s.fan_speed}</b> · Target: <b>${d.climate.target_humidity_pct}%</b></div>
+    <div class="sub" style="opacity:.9">Power: <b>${s.power}</b> · Fan: <b>${s.fan_speed}</b> · Night: <b>${nightTxt}</b> · Target: <b>${d.climate.target_humidity_pct}%</b></div>
     <div class="sub" style="opacity:.9">Tank: <b>${s.water_tank_ok ? 'OK' : s.water_alert_code}</b> · Filter: <b>${s.filter_life_pct}%</b> · Deep clean: <b>${s.deep_clean_hours_left}h</b></div>`;
 }
 refresh(); setInterval(refresh, 30000);

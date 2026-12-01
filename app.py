@@ -36,7 +36,7 @@ DYSON_PH2_FLOW_M3H = {
 METRICS = {
     "pm25_app": "PM2.5 (µg/m³)",
     "pm10_app": "PM10 (µg/m³)",
-    "voc_app": "VOC / LZO (Dyson index)",
+    "voc_app": "VOC (Dyson index)",
     "nox_app": "NO₂ (Dyson index)",
     "hcho_app": "Formaldehyde (mg/m³)",
     "temp_c": "Temperature (°C)",
@@ -63,6 +63,25 @@ TIERS = [
     ("Hazardous", "#7E22CE", "rgba(126, 34, 206, 0.20)"),
 ]
 
+# Polish Air Quality Index (IJP 0–6 scale) levels in English
+IJP_LEVELS = [
+    (0, "0 · Very Good", "#16A34A"),
+    (1, "1 · Good", "#22C55E"),
+    (2, "2 · Moderate", "#EAB308"),
+    (3, "3 · Sufficient", "#F59E0B"),
+    (4, "4 · Bad", "#F97316"),
+    (5, "5 · Very Bad", "#EF4444"),
+    (6, "6 · Hazardous", "#7E22CE"),
+]
+
+IJP_CUTOFFS = {
+    "pm25_app": [13.0, 35.0, 55.0, 75.0, 110.0, 250.0, np.inf],
+    "pm10_app": [20.0, 50.0, 80.0, 110.0, 150.0, 350.0, np.inf],
+    "voc_app": [2.0, 4.0, 5.5, 7.0, 8.5, 9.5, np.inf],
+    "nox_app": [2.0, 4.0, 5.5, 7.0, 8.5, 9.5, np.inf],
+    "hcho_app": [0.050, 0.098, 0.170, 0.246, 0.370, 0.491, np.inf],
+}
+
 DYSON_CUTOFFS = {
     "pm25_app": [36.0, 54.0, 71.0, 151.0, 251.0, np.inf],
     "pm10_app": [51.0, 76.0, 101.0, 351.0, 421.0, np.inf],
@@ -83,7 +102,7 @@ CORE_POLLUTANTS = ["pm25_app", "pm10_app", "voc_app", "nox_app", "hcho_app"]
 SHORT_NAMES = {
     "pm25_app": "PM2.5",
     "pm10_app": "PM10",
-    "voc_app": "VOC (LZO)",
+    "voc_app": "VOC",
     "nox_app": "NO₂",
     "hcho_app": "HCHO",
 }
@@ -158,6 +177,68 @@ def render_html(html: str):
     st.markdown(cleaned, unsafe_allow_html=True)
 
 
+def delta_pill_html(
+    delta: float | None,
+    unit: str = "",
+    higher_is_better: bool | None = None,
+    suffix: str = "vs prior",
+    decimals: int = 1,
+    fallback_text: str = "No prior baseline",
+) -> str:
+    """Render a compact colored delta pill badge."""
+    if delta is None or pd.isna(delta):
+        return (
+            f'<span style="display:inline-flex; align-items:center; gap:4px; font-size:0.70rem; '
+            f'font-weight:600; color:#94A3B8; background:rgba(148,163,184,0.12); '
+            f'border:1px solid rgba(148,163,184,0.22); padding:2px 8px; border-radius:999px;">'
+            f'{fallback_text}</span>'
+        )
+
+    is_zero = abs(delta) < (10 ** (-decimals) * 0.5)
+    if is_zero:
+        arrow = "•"
+        fg, bg, bd = "#CBD5E1", "rgba(148,163,184,0.14)", "rgba(148,163,184,0.28)"
+    else:
+        arrow = "▲" if delta > 0 else "▼"
+        if higher_is_better is None:
+            fg, bg, bd = "#7DD3FC", "rgba(56,189,248,0.14)", "rgba(56,189,248,0.30)"
+        else:
+            improved = (delta > 0) if higher_is_better else (delta < 0)
+            if improved:
+                fg, bg, bd = "#4ADE80", "rgba(34,197,94,0.15)", "rgba(34,197,94,0.32)"
+            else:
+                fg, bg, bd = "#F87171", "rgba(239,68,68,0.15)", "rgba(239,68,68,0.32)"
+
+    val_txt = f"{delta:+.{decimals}f}{unit}"
+    tail = f" {suffix}" if suffix else ""
+    return (
+        f'<span style="display:inline-flex; align-items:center; gap:4px; font-size:0.70rem; '
+        f'font-weight:700; color:{fg}; background:{bg}; border:1px solid {bd}; '
+        f'padding:2px 8px; border-radius:999px; white-space:nowrap;">'
+        f'{arrow} {val_txt}{tail}</span>'
+    )
+
+
+def kpi_pill_card_html(title: str, main_val: str, pill_html: str, extra_sub: str = "") -> str:
+    extra_block = (
+        f'<div style="font-size:0.70rem; opacity:0.58; margin-top:5px;">{extra_sub}</div>'
+        if extra_sub
+        else ""
+    )
+    return f"""
+    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px; height:100%; display:flex; flex-direction:column; justify-content:space-between;">
+        <div>
+            <div style="font-size:0.78rem; opacity:0.68; margin-bottom:4px;">{title}</div>
+            <div style="font-size:1.28rem; font-weight:800; line-height:1.2; margin-bottom:7px;">{main_val}</div>
+        </div>
+        <div>
+            {pill_html}
+            {extra_block}
+        </div>
+    </div>
+    """
+
+
 def circular_gauge_html(
     pct: float, center_main: str, center_sub: str, color: str, size: int = 78
 ) -> str:
@@ -184,6 +265,7 @@ def circular_gauge_html(
         </div>
     </div>
     """
+
 
 def sparkline_svg(
     series: pd.Series,
@@ -265,6 +347,7 @@ def sparkline_svg(
     </div>
     """
 
+
 @st.cache_data
 def load_data(path: Path, mtime: float) -> pd.DataFrame:
     df = pd.read_csv(path)
@@ -317,7 +400,6 @@ def _latest_gios_sensor_value(sensor_id: int) -> float | None:
         req = urllib.request.Request(d_url, headers={"User-Agent": "DysonAirAnalyzer/1.0"})
         with urllib.request.urlopen(req, timeout=4) as r:
             payload = json.loads(r.read().decode("utf-8"))
-        # GIOŚ zwraca najnowsze godziny na początku; pomijamy ewentualny null z bieżącej godziny
         for item in (payload.get("values") or [])[:6]:
             if item.get("value") is not None:
                 return float(item["value"])
@@ -406,7 +488,6 @@ def fetch_outdoor_warsaw() -> dict | None:
     except Exception:
         pass
 
-    # Fallback do Open-Meteo Air Quality tylko jeśli GIOŚ jest całkowicie niedostępny
     if pm25 is None and pm10 is None:
         aq_url = (
             f"https://air-quality-api.open-meteo.com/v1/air-quality"
@@ -435,7 +516,7 @@ def fetch_outdoor_warsaw() -> dict | None:
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> pd.Series:
-    """Fetch daily mean outdoor PM2.5 for Warsaw over [start_date, end_date] via Open-Meteo."""
+    """Fetch daily mean outdoor PM2.5 for Warsaw (Wilanów) over [start_date, end_date] via Open-Meteo."""
     url = (
         f"https://air-quality-api.open-meteo.com/v1/air-quality"
         f"?latitude={OUTDOOR_LAT}&longitude={OUTDOOR_LON}"
@@ -454,6 +535,141 @@ def fetch_outdoor_daily_pm25(start_date: str, end_date: str) -> pd.Series:
         return pd.Series(dtype=float)
 
 
+def compute_ijp_series(df: pd.DataFrame) -> pd.Series:
+    """Compute Polish Air Quality Index (IJP 0–6) per timestamp across available pollutants."""
+    sub_indices = []
+    for col, cutoffs in IJP_CUTOFFS.items():
+        if col in df.columns and df[col].notna().any():
+            bins = [-np.inf] + cutoffs
+            labels = list(range(len(cutoffs)))
+            idx_s = pd.cut(df[col], bins=bins, labels=labels, right=True).astype("float")
+            sub_indices.append(idx_s)
+    if not sub_indices:
+        return pd.Series(dtype=float)
+    return pd.concat(sub_indices, axis=1).max(axis=1).dropna()
+
+
+def build_ijp_charts(cur_df: pd.DataFrame) -> tuple[go.Figure | None, go.Figure | None, dict]:
+    """Build English IJP (0–6) distribution bar chart and daily IJP (0–6) bar chart."""
+    ijp_s = compute_ijp_series(cur_df)
+    if ijp_s.empty:
+        return None, None, {}
+
+    dt_h = (
+        ijp_s.index.to_series()
+        .diff()
+        .dt.total_seconds()
+        .div(3600.0)
+        .clip(lower=0.0, upper=0.25)
+        .fillna(1.0 / 60.0)
+    )
+    total_h = max(float(dt_h.sum()), 1e-6)
+
+    x_labels = [lbl for _, lbl, _ in IJP_LEVELS]
+    colors = [col for _, _, col in IJP_LEVELS]
+    pcts = []
+    hours_list = []
+    text_labels = []
+
+    for lvl, _, _ in IJP_LEVELS:
+        mask = ijp_s == float(lvl)
+        hrs = float(dt_h[mask].sum())
+        pct = (hrs / total_h) * 100.0
+        pcts.append(pct)
+        hours_list.append(hrs)
+        text_labels.append(f"{pct:.1f}%" if pct >= 0.5 else ("<0.5%" if pct > 0 else "0%"))
+
+    dist_fig = go.Figure(
+        data=[
+            go.Bar(
+                x=x_labels,
+                y=pcts,
+                marker=dict(color=colors, line=dict(color="#0B1220", width=1)),
+                text=text_labels,
+                textposition="outside",
+                cliponaxis=False,
+                customdata=hours_list,
+                hovertemplate="<b>%{x}</b><br>Share: %{y:.1f}%<br>Duration: %{customdata:.1f} h<extra></extra>",
+            )
+        ]
+    )
+    y_max_pct = max(max(pcts) * 1.18, 15.0)
+    dist_fig.update_yaxes(
+        range=[0, min(112.0, y_max_pct)],
+        title="Share of period (%)",
+        gridcolor="rgba(148,163,184,0.12)",
+        zeroline=False,
+    )
+    dist_fig.update_xaxes(tickfont=dict(size=11))
+    dist_fig.update_layout(
+        height=275,
+        margin=dict(l=10, r=10, t=20, b=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
+
+    # Daily mean & peak IJP (0–6) bar chart
+    daily_mean = ijp_s.resample("1D").mean().dropna()
+    daily_peak = ijp_s.resample("1D").max().dropna()
+    day_labels = [d.strftime("%d %b") for d in daily_mean.index]
+    bar_colors = [
+        IJP_LEVELS[min(max(int(round(v)), 0), 6)][2] for v in daily_mean.values
+    ]
+    level_names = [
+        IJP_LEVELS[min(max(int(round(v)), 0), 6)][1] for v in daily_mean.values
+    ]
+
+    daily_fig = go.Figure()
+    daily_fig.add_trace(
+        go.Bar(
+            x=day_labels,
+            y=daily_mean.values,
+            name="Daily mean IJP",
+            marker=dict(color=bar_colors, line=dict(color="#0B1220", width=1)),
+            customdata=np.column_stack([level_names, daily_peak.reindex(daily_mean.index).values]),
+            hovertemplate=(
+                "<b>%{x}</b><br>"
+                "Mean IJP: %{y:.2f} (%{customdata[0]})<br>"
+                "Peak IJP: %{customdata[1]:.0f}<extra></extra>"
+            ),
+        )
+    )
+    daily_fig.add_trace(
+        go.Scatter(
+            x=day_labels,
+            y=daily_peak.reindex(daily_mean.index).values,
+            mode="markers",
+            name="Daily peak IJP",
+            marker=dict(color="#F8FAFC", size=6, symbol="diamond", line=dict(color="#0B1220", width=1)),
+            hoverinfo="skip",
+        )
+    )
+    daily_fig.update_yaxes(
+        range=[0, 6.3],
+        tickmode="array",
+        tickvals=[0, 1, 2, 3, 4, 5, 6],
+        ticktext=["0 · Very Good", "1 · Good", "2 · Moderate", "3 · Sufficient", "4 · Bad", "5 · Very Bad", "6 · Hazardous"],
+        gridcolor="rgba(148,163,184,0.12)",
+        zeroline=False,
+        tickfont=dict(size=10),
+    )
+    daily_fig.update_xaxes(tickfont=dict(size=11))
+    daily_fig.update_layout(
+        height=275,
+        margin=dict(l=10, r=10, t=20, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(size=11)),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
+
+    stats = {
+        "mean_ijp": round(float(ijp_s.mean()), 2),
+        "dominant_level": IJP_LEVELS[int(np.argmax(pcts))][1],
+        "dominant_pct": round(float(max(pcts)), 1),
+    }
+    return dist_fig, daily_fig, stats
+
+
 def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
     """Compute top compact KPI strip metrics and deltas vs previous period."""
     has_prev = len(prev_df) >= 30
@@ -469,6 +685,23 @@ def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
             return None
         return round(float(d[col].dropna().mean()), 1)
 
+    def _runtime_stats(d: pd.DataFrame) -> tuple[float | None, float | None, float | None]:
+        if d.empty:
+            return None, None, None
+        dt_h = d.index.to_series().diff().dt.total_seconds().div(3600.0).clip(upper=0.25).fillna(0.0)
+        act_h = (
+            round(float((dt_h * (d["fpwr"].astype(str).str.upper() == "ON")).sum()), 1)
+            if "fpwr" in d.columns
+            else None
+        )
+        mst_h = (
+            round(float((dt_h * (d["msta"].astype(str).str.upper() == "HUMD")).sum()), 1)
+            if "msta" in d.columns
+            else None
+        )
+        wat_l = round(mst_h * 0.21, 1) if mst_h is not None else None
+        return act_h, mst_h, wat_l
+
     good_cur = _good_pct(cur_df)
     good_prev = _good_pct(prev_df) if has_prev else None
     pm25_cur = _avg(cur_df, "pm25_app")
@@ -476,17 +709,8 @@ def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
     voc_cur = _avg(cur_df, "voc_app")
     voc_prev = _avg(prev_df, "voc_app") if has_prev else None
 
-    dt_h = cur_df.index.to_series().diff().dt.total_seconds().div(3600.0).clip(upper=0.25).fillna(0.0)
-    active_h = (
-        round(float((dt_h * (cur_df["fpwr"].astype(str).str.upper() == "ON")).sum()), 1)
-        if "fpwr" in cur_df.columns
-        else None
-    )
-    mist_h = (
-        round(float((dt_h * (cur_df["msta"].astype(str).str.upper() == "HUMD")).sum()), 1)
-        if "msta" in cur_df.columns
-        else None
-    )
+    active_h, mist_h, water_l = _runtime_stats(cur_df)
+    prev_active_h, prev_mist_h, prev_water_l = _runtime_stats(prev_df) if has_prev else (None, None, None)
 
     refills = None
     if "wacd" in cur_df.columns:
@@ -495,8 +719,6 @@ def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
         if not valid_w.empty:
             is_alert = valid_w != "NONE"
             refills = int(((~is_alert) & (is_alert.shift(1, fill_value=False))).sum())
-
-    water_l = round(mist_h * 0.21, 1) if mist_h is not None else None
 
     return {
         "has_prev": has_prev,
@@ -507,8 +729,11 @@ def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
         "voc_avg": voc_cur,
         "voc_delta": round(voc_cur - voc_prev, 1) if (voc_cur is not None and voc_prev is not None) else None,
         "active_h": active_h,
+        "active_delta": round(active_h - prev_active_h, 1) if (active_h is not None and prev_active_h is not None) else None,
         "mist_h": mist_h,
+        "mist_delta": round(mist_h - prev_mist_h, 1) if (mist_h is not None and prev_mist_h is not None) else None,
         "water_l": water_l,
+        "water_delta": round(water_l - prev_water_l, 1) if (water_l is not None and prev_water_l is not None) else None,
         "refills": refills,
     }
 
@@ -582,38 +807,86 @@ def build_calendar_heatmap(cur_df: pd.DataFrame) -> go.Figure:
             ],
             zmin=0,
             zmax=max(35.0, float(np.nanmax(z)) if np.isfinite(z).any() else 35.0),
-            colorbar=dict(title="PM2.5"),
+            colorbar=dict(title="µg/m³"),
             xgap=4,
             ygap=4,
         )
     )
     fig.update_yaxes(autorange="reversed")
     fig.update_layout(
-        height=max(210, 48 * n_weeks + 60),
+        height=max(240, 48 * n_weeks + 60),
         margin=dict(l=10, r=10, t=10, b=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
     )
     return fig
 
 
+ROUTINE_METRIC_OPTIONS = {
+    "pm25_app": ("PM2.5 (µg/m³)", "µg/m³", "Turbo", ".1f"),
+    "pm10_app": ("PM10 (µg/m³)", "µg/m³", "Turbo", ".1f"),
+    "voc_app": ("VOC (index)", "index", "YlOrRd", ".1f"),
+    "nox_app": ("NO₂ (index)", "index", "YlOrRd", ".1f"),
+    "hcho_app": ("Formaldehyde (mg/m³)", "mg/m³", "Viridis", ".3f"),
+    "temp_c": ("Temperature (°C)", "°C", "RdYlBu_r", ".1f"),
+    "humidity_pct": ("Humidity (%)", "%", "Blues", ".0f"),
+    "mist_pct": ("Humidifier mist (%)", "%", "Teal", ".0f"),
+    "fan_speed_num": ("Fan speed (1–10)", "lvl", "Purples", ".1f"),
+}
+
+
 def build_routine_heatmap(cur_df: pd.DataFrame, col: str) -> go.Figure:
-    """Build a 7x24 (Day of Week x Hour) heatmap for recurring daily patterns."""
-    s = cur_df[col].dropna() if col in cur_df.columns else pd.Series(dtype=float)
+    """Build a 7x24 (Day of Week x Hour) heatmap across all sensor & device metrics."""
+    label, unit, cscale, fmt_spec = ROUTINE_METRIC_OPTIONS.get(
+        col, (METRICS.get(col, col), UNITS.get(col, ""), "Viridis", ".1f")
+    )
+
+    if col == "mist_pct":
+        if "msta" in cur_df.columns:
+            s = (cur_df["msta"].astype(str).str.upper() == "HUMD").astype(float) * 100.0
+        else:
+            s = pd.Series(dtype=float)
+    elif col == "fan_speed_num":
+        if "fnsp" in cur_df.columns:
+            s = pd.to_numeric(cur_df["fnsp"], errors="coerce").dropna()
+        else:
+            s = pd.Series(dtype=float)
+    else:
+        s = pd.to_numeric(cur_df[col], errors="coerce").dropna() if col in cur_df.columns else pd.Series(dtype=float)
+
     tmp = pd.DataFrame({"val": s, "dow": s.index.day_of_week, "hour": s.index.hour})
     piv = tmp.pivot_table(index="dow", columns="hour", values="val", aggfunc="mean")
     piv = piv.reindex(index=range(7), columns=range(24))
     dow_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+    hover_grid = [["" for _ in range(24)] for _ in range(7)]
+    for r_i, d_name in enumerate(dow_names):
+        for c_i in range(24):
+            val = piv.iloc[r_i, c_i]
+            if pd.notna(val):
+                hover_grid[r_i][c_i] = f"<b>{d_name} {c_i:02d}:00</b><br>{label}: {val:{fmt_spec}} {unit}"
+            else:
+                hover_grid[r_i][c_i] = f"<b>{d_name} {c_i:02d}:00</b><br>No data"
+
     fig = go.Figure(
         data=go.Heatmap(
             z=piv.values,
             x=[f"{h:02d}:00" for h in range(24)],
             y=dow_names,
-            colorscale="Turbo" if col in ("pm25_app", "voc_app") else "Viridis",
-            colorbar=dict(title=UNITS.get(col, "")),
+            hovertext=hover_grid,
+            hoverinfo="text",
+            colorscale=cscale,
+            colorbar=dict(title=unit),
             hoverongaps=False,
         )
     )
     fig.update_yaxes(autorange="reversed")
-    fig.update_layout(height=280, margin=dict(l=10, r=10, t=10, b=10))
+    fig.update_layout(
+        height=280,
+        margin=dict(l=10, r=10, t=10, b=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
     return fig
 
 
@@ -627,12 +900,12 @@ def evaluate_ventilation(
         return {
             "label": "Outdoor unavailable",
             "color": "#94A3B8",
-            "reason": "Open-Meteo unreachable or indoor PM2.5 missing",
+            "reason": "GIOŚ & Open-Meteo unreachable or indoor PM2.5 missing",
             "pm25_delta": None,
         }
 
     out_pm25 = outdoor["pm25"]
-    delta = indoor_pm25 - out_pm25  # positive => outdoor is cleaner
+    delta = indoor_pm25 - out_pm25
     dp = outdoor.get("dew_point_c")
 
     if out_pm25 > max(indoor_pm25, 15.0):
@@ -948,6 +1221,7 @@ def predict_filter_life(df: pd.DataFrame) -> dict:
         "mode": mode,
     }
 
+
 IDLE_CLSC_CODES = {"", "NONE", "OFF", "CLNO", "CLCM", "INV", "NAN"}
 
 
@@ -969,7 +1243,6 @@ def predict_deep_clean(df: pd.DataFrame) -> dict:
     if cltr_s.empty and not is_active:
         return {"valid": False}
 
-    # Determine cycle total from wath (water hardness setting: 1350h soft, 720h med, 360h hard)
     wath_s = (
         pd.to_numeric(df["wath"], errors="coerce").dropna()
         if "wath" in df.columns
@@ -1085,6 +1358,7 @@ def predict_deep_clean(df: pd.DataFrame) -> dict:
         "mode": mode,
     }
 
+
 def predict_water_tank(df: pd.DataFrame) -> dict:
     """Estimate next water refill from active misting hours (msta == HUMD) and wacd alerts."""
     last = df.iloc[-1]
@@ -1102,7 +1376,6 @@ def predict_water_tank(df: pd.DataFrame) -> dict:
             refill_times = list(valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index)
             empty_times = list(valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index)
 
-    # Auto-calibrate tank capacity in active misting hours if a full refill -> empty cycle exists
     calibrated_hours = []
     for r_ts in refill_times:
         later_empties = [e_ts for e_ts in empty_times if e_ts > r_ts]
@@ -1118,7 +1391,7 @@ def predict_water_tank(df: pd.DataFrame) -> dict:
         tank_total_mist_h = float(np.mean(calibrated_hours))
         cal_note = f"Calibrated: {tank_total_mist_h:.1f}h mist/tank"
     else:
-        tank_total_mist_h = 24.0  # ~5L Dyson PH2 tank at ~210 mL/h average evaporation
+        tank_total_mist_h = 24.0
         cal_note = "Baseline: ~24h mist (5L tank)"
 
     cycle_start = refill_times[-1] if refill_times else df.index[0]
@@ -1217,6 +1490,7 @@ def water_tank_sparkline_series(
         return pd.Series(dtype=float)
     return pct_win.resample(resample_rule).last().dropna()
 
+
 def build_quick_summary(df: pd.DataFrame) -> dict:
     """Compute 24h metrics, deltas vs previous 24h, extremes, duty cycle, and compact AI payload."""
     now_ts = df.index[-1]
@@ -1244,22 +1518,29 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
     temp_avg, temp_delta = avg_and_delta("temp_c", 1)
     hum_avg, hum_delta = avg_and_delta("humidity_pct", 0)
 
-    # % of readings in Good AQI across all 5 pollutants
-    tier_cols = [classify_series(d24[c], c) for c in CORE_POLLUTANTS if c in d24.columns]
-    if tier_cols:
-        tier_df = pd.concat(tier_cols, axis=1)
-        good_pct = round(float((tier_df.max(axis=1) == 0).mean() * 100.0), 1)
-    else:
-        good_pct = 100.0
+    def _good_share(sub: pd.DataFrame) -> float | None:
+        t_cols = [classify_series(sub[c], c) for c in CORE_POLLUTANTS if c in sub.columns and sub[c].notna().any()]
+        if not t_cols:
+            return None
+        return round(float((pd.concat(t_cols, axis=1).max(axis=1) == 0).mean() * 100.0), 1)
 
-    # Active humidification duty cycle (msta == HUMD)
+    good_pct = _good_share(d24)
+    if good_pct is None:
+        good_pct = 100.0
+    prev_good_pct = _good_share(dprev) if has_prev else None
+    good_delta = round(good_pct - prev_good_pct, 1) if prev_good_pct is not None else None
+
     if "msta" in d24.columns and d24["msta"].notna().any():
         mist_pct = round(float((d24["msta"].astype(str).str.upper() == "HUMD").mean() * 100.0), 0)
         mist_hours = round(mist_pct / 100.0 * span_hours, 1)
+        if has_prev and "msta" in dprev.columns and dprev["msta"].notna().any():
+            prev_mist_pct = round(float((dprev["msta"].astype(str).str.upper() == "HUMD").mean() * 100.0), 0)
+            mist_delta = round(mist_pct - prev_mist_pct, 0)
+        else:
+            mist_delta = None
     else:
-        mist_pct, mist_hours = None, None
+        mist_pct, mist_hours, mist_delta = None, None, None
 
-    # Cleanest 1h PM2.5 rolling baseline
     pm_roll = d24["pm25_app"].dropna().rolling("60min", min_periods=10).mean().dropna()
     if not pm_roll.empty:
         cleanest_val = round(float(pm_roll.min()), 1)
@@ -1267,7 +1548,6 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
     else:
         cleanest_val, cleanest_at = None, None
 
-    # Worst pollution moment in last 24h
     worst_info = None
     scores_24 = pd.DataFrame(index=d24.index)
     for c in CORE_POLLUTANTS:
@@ -1288,7 +1568,6 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
             "time": peak_ts.strftime("%d %b %H:%M"),
         }
 
-    # Instant deterministic rule-based takeaways
     bullets = []
     if good_pct >= 98.0:
         bullets.append(
@@ -1309,12 +1588,11 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
             f"Cleanest 1-hour PM2.5 baseline was **{cleanest_val} µg/m³** around **{cleanest_at}**."
         )
 
-    if mist_pct is not None:
+    if mist_pct is not None and hum_avg is not None:
         bullets.append(
             f"Humidifier actively misted **{mist_pct:.0f}%** of the time (**~{mist_hours} h** total) to hold indoor humidity near **{hum_avg:.0f}%**."
         )
 
-    # Spikes in last 24h (with recovery time & decay rate) for AI briefing
     spikes_24h = []
     for sp_col, sp_label, sp_unit in [
         ("pm25_app", "PM2.5", "µg/m³"),
@@ -1340,6 +1618,7 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
         "window_hours": round(span_hours, 1),
         "samples_count": len(d24),
         "good_aqi_pct": good_pct,
+        "good_aqi_delta_vs_prev24h": good_delta,
         "pm25_avg_ugm3": pm25_avg,
         "pm25_delta_vs_prev24h": pm25_delta,
         "voc_index_avg": voc_avg,
@@ -1363,177 +1642,12 @@ def build_quick_summary(df: pd.DataFrame) -> dict:
         "temp": (temp_avg, temp_delta),
         "hum": (hum_avg, hum_delta),
         "good_pct": good_pct,
-        "mist": (mist_pct, mist_hours),
+        "good_delta": good_delta,
+        "mist": (mist_pct, mist_hours, mist_delta),
         "cleanest": (cleanest_val, cleanest_at),
         "worst": worst_info,
         "bullets": bullets,
         "ai_payload": ai_payload,
-    }
-
-
-def build_monthly_summary(df: pd.DataFrame) -> dict:
-    """
-    Compute 30-day metrics from df indexed by Europe/Warsaw timestamps.
-    Returns dict with keys:
-    - span_days: float (total hours / 24)
-    - has_prev: bool (whether prior 30-day window exists)
-    - pollutants: dict {col: (avg, delta, min, max, max_ts_str, good_pct, moderate_pct, bad_pct)}
-    - climate: dict {temp_avg, temp_delta, hum_avg, hum_delta}
-    - mist: (mist_pct, mist_hours) or (None, None)
-    - cleanest: (cleanest_val, cleanest_ts_str) or (None, None)
-    - worst: dict {pollutant, value, unit, tier, time} or None
-    - filter_life_pct: int or None
-    - deep_clean_hours_left: int or None
-    - alerts_count: int (events with tier >= Bad)
-    """
-    if df.empty:
-        return {
-            "span_days": 0.0,
-            "has_prev": False,
-            "pollutants": {},
-            "climate": {},
-            "mist": (None, None),
-            "cleanest": (None, None),
-            "worst": None,
-            "filter_life_pct": None,
-            "deep_clean_hours_left": None,
-            "alerts_count": 0,
-        }
-
-    now_ts = df.index[-1]
-    cut_month = now_ts - pd.DateOffset(months=1)
-    cut_30 = now_ts - pd.Timedelta(days=30)
-    cut_60 = now_ts - pd.Timedelta(days=60)
-
-    d30 = df[(df.index > cut_30) & (df.index <= now_ts)]
-    dprev = df[(df.index > cut_60) & (df.index <= cut_30)]
-    has_prev = len(dprev) >= 20
-
-    span_hours = max((now_ts - df.index[0]).total_seconds() / 3600.0, 1.0 / 60.0)
-    span_days = span_hours / 24.0
-
-    def avg_and_delta(col: str, decimals: int = 1):
-        cur = float(d30[col].dropna().mean()) if col in d30.columns and d30[col].notna().any() else np.nan
-        prev = (
-            float(dprev[col].dropna().mean())
-            if has_prev and col in dprev.columns and dprev[col].notna().any()
-            else np.nan
-        )
-        delta = (cur - prev) if (pd.notna(cur) and pd.notna(prev)) else np.nan
-        return round(cur, decimals) if pd.notna(cur) else None, round(delta, decimals) if pd.notna(delta) else None
-
-    # Per-pollutant stats
-    pollutant_stats = {}
-    for col in CORE_POLLUTANTS:
-        if col not in d30.columns:
-            continue
-        vals = d30[col].dropna()
-        if vals.empty:
-            continue
-        good_labels = classify_series(vals, col)
-        good_pct = round(float((good_labels == 0).mean() * 100.0), 1)
-        # Moderate = label 1, Bad+ = labels 2-5
-        moderate_pct = round(float((good_labels == 1).mean() * 100.0), 1)
-        bad_pct = round(float((good_labels >= 2).mean() * 100.0), 1)
-
-        min_val = round(float(vals.min()), 3 if col == "hcho_app" else 1)
-        max_val = round(float(vals.max()), 3 if col == "hcho_app" else 1)
-        min_ts = vals.idxmin().strftime("%d %b %H:%M")
-        max_ts = vals.idxmax().strftime("%d %b %H:%M")
-
-        cur_avg, cur_delta = avg_and_delta(col)
-        pollutant_stats[col] = {
-            "avg": cur_avg,
-            "delta": cur_delta,
-            "min": min_val,
-            "max": max_val,
-            "min_ts": min_ts,
-            "max_ts": max_ts,
-            "good_pct": good_pct,
-            "moderate_pct": moderate_pct,
-            "bad_pct": bad_pct,
-        }
-
-    # Climate
-    temp_avg, temp_delta = avg_and_delta("temp_c", 1)
-    hum_avg, hum_delta = avg_and_delta("humidity_pct", 0)
-
-    # % of readings in Good AQI across all 5 pollutants for the month
-    tier_cols = [classify_series(d30[c], c) for c in CORE_POLLUTANTS if c in d30.columns]
-    if tier_cols:
-        tier_df = pd.concat(tier_cols, axis=1)
-        good_pct = round(float((tier_df.max(axis=1) == 0).mean() * 100.0), 1)
-    else:
-        good_pct = 100.0
-
-    # Mist duty cycle
-    if "msta" in d30.columns and d30["msta"].notna().any():
-        mist_pct = round(float((d30["msta"].astype(str).str.upper() == "HUMD").mean() * 100.0), 0)
-        mist_hours = round(mist_pct / 100.0 * span_hours, 1)
-    else:
-        mist_pct, mist_hours = None, None
-
-    # Cleanest 1h PM2.5 rolling baseline
-    if "pm25_app" in d30.columns:
-        pm_roll = d30["pm25_app"].dropna().rolling("60min", min_periods=10).mean().dropna()
-        if not pm_roll.empty:
-            cleanest_val = round(float(pm_roll.min()), 1)
-            cleanest_ts = pm_roll.idxmin().strftime("%d %b %H:%M")
-        else:
-            cleanest_val, cleanest_ts = None, None
-    else:
-        cleanest_val, cleanest_ts = None, None
-
-    # Worst pollution moment in last 30 days
-    worst_info = None
-    scores_30 = pd.DataFrame(index=d30.index)
-    for c in CORE_POLLUTANTS:
-        if c in d30.columns:
-            scores_30[c] = d30[c].apply(lambda v: severity_score(v, c)[1])
-    if not scores_30.empty and scores_30.notna().any().any():
-        row_max_col = scores_30.idxmax(axis=1)
-        row_max_val = scores_30.max(axis=1)
-        peak_ts = row_max_val.idxmax()
-        peak_col = row_max_col.loc[peak_ts]
-        raw_peak = float(d30.loc[peak_ts, peak_col])
-        t_idx, _ = severity_score(raw_peak, peak_col)
-        worst_info = {
-            "pollutant": SHORT_NAMES[peak_col],
-            "value": round(raw_peak, 3 if peak_col == "hcho_app" else 1),
-            "unit": UNITS[peak_col],
-            "tier": TIERS[t_idx][0] if t_idx >= 0 else "Unknown",
-            "time": peak_ts.strftime("%d %b %H:%M"),
-        }
-
-    # Filter life and deep clean from last row
-    flt = None
-    dc_h = None
-    if "hflr" in d30.columns and d30["hflr"].notna().any():
-        flt = int(d30["hflr"].dropna().iloc[-1])
-    if "cltr" in d30.columns and d30["cltr"].notna().any():
-        dc_h = int(d30["cltr"].dropna().iloc[-1])
-
-    # Alerts count: events with tier >= Bad (index 2 or higher)
-    alerts_count = 0
-    if worst_info is not None:
-        alerts_count = 1  # at least one worst event
-
-    return {
-        "span_days": span_days,
-        "has_prev": has_prev,
-        "pollutants": pollutant_stats,
-        "climate": {
-            "temp_avg": temp_avg,
-            "temp_delta": temp_delta,
-            "hum_avg": hum_avg,
-            "hum_delta": hum_delta,
-        },
-        "mist": (mist_pct, mist_hours),
-        "cleanest": (cleanest_val, cleanest_ts),
-        "worst": worst_info,
-        "filter_life_pct": flt,
-        "deep_clean_hours_left": dc_h,
-        "alerts_count": alerts_count,
     }
 
 
@@ -1597,109 +1711,6 @@ def call_openrouter_briefing(payload: dict, api_key: str, model: str, base_url: 
         raise RuntimeError(f"OpenRouter HTTP {e.code}: {err_body}") from e
     except Exception as e:
         raise RuntimeError(f"Request failed: {e}") from e
-
-
-def build_monthly_ai_payload(df: pd.DataFrame) -> dict:
-    """
-    Build compact JSON payload for OpenRouter monthly briefing.
-    Includes: window_days, samples_count, good_aqi_pct, pollutant_averages,
-    top_peaks (3), filter_life_pct, water_refills_count, humidifier_hours.
-    """
-    if df.empty:
-        return {
-            "window_days": 0,
-            "samples_count": 0,
-            "good_aqi_pct": 100.0,
-            "pm25_avg_ugm3": None,
-            "pm25_delta_vs_prev24h": None,
-            "voc_index_avg": None,
-            "voc_delta_vs_prev24h": None,
-            "temp_avg_c": None,
-            "humidity_avg_pct": None,
-            "cleanest_1h_pm25": {"value": None, "time": None},
-            "worst_peak": None,
-            "humidifier_active_mist_pct": None,
-            "humidifier_active_mist_hours": None,
-            "filter_life_pct": None,
-            "deep_clean_hours_left": None,
-        }
-
-    summary = build_monthly_summary(df)
-
-    # Top 3 pollutant peaks by severity score
-    peaks = []
-    for col in CORE_POLLUTANTS:
-        if col in df.columns and not df[col].dropna().empty:
-            vals = df[col].dropna()
-            t_idx, sc = severity_score(float(vals.iloc[-1]), col)  # use last value as representative
-            # Actually use the worst peak from summary
-            if summary["worst"] and summary["worst"]["pollutant"] == SHORT_NAMES[col]:
-                peaks.append({
-                    "pollutant": SHORT_NAMES[col],
-                    "value": summary["worst"]["value"],
-                    "unit": UNITS[col],
-                    "tier": summary["worst"]["tier"],
-                })
-            else:
-                # Find peak in this column
-                peak_val = float(vals.max())
-                t_idx2, _ = severity_score(peak_val, col)
-                peaks.append({
-                    "pollutant": SHORT_NAMES[col],
-                    "value": round(peak_val, 3 if col == "hcho_app" else 1),
-                    "unit": UNITS[col],
-                    "tier": TIERS[t_idx2][0],
-                })
-    # Sort by tier index descending (worst first) and take top 3
-    tier_order = {"Good": 0, "Moderate": 1, "Bad": 2, "Very bad": 3, "Extremely poor": 4, "Hazardous": 5}
-    peaks.sort(key=lambda p: tier_order.get(p["tier"], 99))
-    top_3 = peaks[:3]
-
-    # Count water refills (NONE->WATR->NONE transitions)
-    refill_count = 0
-    if "wacd" in df.columns:
-        w_s = df["wacd"].fillna("").astype(str).str.strip().str.upper()
-        valid_w = w_s[w_s != ""]
-        if len(valid_w) >= 3:
-            is_alert = valid_w != "NONE"
-            refill_times = list(valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index)
-            empty_times = list(valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index)
-            # Count full cycles: refill -> empty
-            refill_count = sum(1 for r_ts in refill_times if any(e_ts > r_ts for e_ts in empty_times))
-
-    # Humidifier total hours
-    mist_pct, mist_hours = summary.get("mist", (None, None))
-    mist_h = mist_hours if mist_hours is not None else 0.0
-
-    # Best single-number avg for each pollutant
-    def safe_avg(col):
-        if col in df.columns:
-            v = pd.to_numeric(df[col], errors="coerce").dropna()
-            return round(float(v.mean()), 1) if not v.empty else None
-        return None
-
-    payload = {
-        "window_days": round(summary["span_days"], 1),
-        "samples_count": len(df),
-        "good_aqi_pct": summary["pollutants"].get("pm25_app", {}).get("good_pct", 100.0) if summary["pollutants"] else 100.0,
-        "pm25_avg_ugm3": safe_avg("pm25_app"),
-        "pm25_delta_vs_prev24h": summary["pollutants"].get("pm25_app", {}).get("delta", None) if summary["pollutants"] else None,
-        "voc_index_avg": safe_avg("voc_app"),
-        "voc_delta_vs_prev24h": summary["pollutants"].get("voc_app", {}).get("delta", None) if summary["pollutants"] else None,
-        "temp_avg_c": summary["climate"].get("temp_avg", None),
-        "humidity_avg_pct": round(float(summary["climate"].get("hum_avg", 0)) if summary["climate"] and summary["climate"].get("hum_avg") is not None else np.nan, 0) if summary["climate"] else None,
-        "cleanest_1h_pm25": {
-            "value": summary["cleanest"][0],
-            "time": summary["cleanest"][1],
-        },
-        "worst_peak": summary["worst"],
-        "humidifier_active_mist_pct": mist_pct,
-        "humidifier_active_mist_hours": round(mist_h, 1) if mist_h is not None else None,
-        "filter_life_pct": summary.get("filter_life_pct"),
-        "deep_clean_hours_left": summary.get("deep_clean_hours_left"),
-    }
-
-    return payload
 
 
 def add_dyson_bands(fig, row: int, col: int, metric: str, series: pd.Series):
@@ -1927,7 +1938,6 @@ def render_air_quality_breakdown(view: pd.DataFrame):
                     """
                 )
 
-    # --- DOMINANT POLLUTION SECTION ---
     st.subheader(":material/pie_chart: Dominant pollution")
     valid_core = view[CORE_POLLUTANTS].dropna(how="all")
     if valid_core.empty:
@@ -2042,184 +2052,71 @@ def render_air_quality_breakdown(view: pd.DataFrame):
                 )
 
 
-def render_event_timeline(view: pd.DataFrame):
-    """Render clean multi-swimlane Event Timeline synchronized with the top calendar range."""
-    tl_h1, tl_h2 = st.columns([2.6, 1.0], vertical_alignment="center")
-    with tl_h1:
-        st.subheader(":material/timeline: Event timeline")
-    with tl_h2:
-        with st.popover(":material/tune: Spike thresholds", use_container_width=True):
-            t_pm25 = st.number_input("PM2.5 threshold (µg/m³)", min_value=1.0, value=15.0, step=1.0)
-            t_pm10 = st.number_input("PM10 threshold (µg/m³)", min_value=1.0, value=45.0, step=1.0)
-            t_voc = st.number_input("VOC threshold (index)", min_value=0.5, value=4.0, step=0.5)
-            t_nox = st.number_input("NO₂ threshold (index)", min_value=0.5, value=4.0, step=0.5)
-            t_hcho = st.number_input(
-                "HCHO threshold (mg/m³)", min_value=0.005, value=0.098, step=0.005, format="%.3f"
-            )
+def detect_timeline_events(view: pd.DataFrame, spike_thresholds: dict[str, float]) -> list[dict]:
+    """Extract pollution spikes, inferred home activities, and maintenance events for the timeline."""
+    events: list[dict] = []
 
-    thresholds = {
-        "pm25_app": t_pm25,
-        "pm10_app": t_pm10,
-        "voc_app": t_voc,
-        "nox_app": t_nox,
-        "hcho_app": t_hcho,
-    }
-
-    all_events = detect_timeline_events(view, thresholds)
-
-    f_col1, f_col2 = st.columns([2.2, 1.8], vertical_alignment="center")
-    with f_col1:
-        active_cats = st.multiselect(
-            "Event layers",
-            options=["Pollution Spikes", "Home Activity", "Maintenance"],
-            default=["Pollution Spikes", "Home Activity", "Maintenance"],
-            label_visibility="collapsed",
-        )
-    with f_col2:
-        n_spikes = sum(1 for e in all_events if e["category"] == "Pollution Spikes")
-        n_home = sum(1 for e in all_events if e["category"] == "Home Activity")
-        n_maint = sum(1 for e in all_events if e["category"] == "Maintenance")
-        render_html(
-            f"""
-            <div style="text-align:right; font-size:0.78rem; opacity:0.72;">
-                Detected: <b>{n_spikes}</b> spikes · <b>{n_home}</b> home · <b>{n_maint}</b> maintenance
-            </div>
-            """
-        )
-
-    filtered = [e for e in all_events if e["category"] in active_cats]
-
-    # Build one dedicated Y-axis swimlane per present event type (ordered by category)
-    cat_order = {"Pollution Spikes": 0, "Home Activity": 1, "Maintenance": 2}
-    cat_legend_colors = {
-        "Pollution Spikes": "#38BDF8",
-        "Home Activity": "#06B6D4",
-        "Maintenance": "#22C55E",
-    }
-
-    type_counts: dict[str, int] = {}
-    type_meta: dict[str, dict] = {}
-    for ev in filtered:
-        t = ev["type"]
-        type_counts[t] = type_counts.get(t, 0) + 1
-        if t not in type_meta:
-            type_meta[t] = ev
-
-    sorted_types = sorted(
-        type_meta.keys(),
-        key=lambda t: (cat_order.get(type_meta[t]["category"], 9), -type_counts[t], t),
-    )
-    lane_label_for = {t: f"{t} ({type_counts[t]})" for t in sorted_types}
-
-    # Keep Maintenance visible as a clean empty lane if selected and 0 events occurred
-    lanes_bottom_to_top = [lane_label_for[t] for t in reversed(sorted_types)]
-    if "Maintenance" in active_cats and not any(
-        e["category"] == "Maintenance" for e in filtered
-    ):
-        lanes_bottom_to_top.insert(0, "Maintenance (0)")
-
-    if not lanes_bottom_to_top:
-        st.info("Select at least one event layer above.")
-        return
-
-    fig = go.Figure()
-
-    # 1. Duration bars along each event's own swimlane
-    for ev in filtered:
-        if ev["duration_min"] >= 2 and ev["end_ts"] > ev["start_ts"]:
-            y_lbl = lane_label_for[ev["type"]]
-            fig.add_trace(
-                go.Scatter(
-                    x=[ev["start_ts"], ev["end_ts"]],
-                    y=[y_lbl, y_lbl],
-                    mode="lines",
-                    line=dict(color=ev["color"], width=11),
-                    opacity=0.38,
-                    customdata=[ev["hover"], ev["hover"]],
-                    hovertemplate="%{customdata}<extra></extra>",
-                    showlegend=False,
-                )
-            )
-
-    # 2. Markers grouped into the 3 high-level categories for a clean, compact top legend
-    for cat in ("Pollution Spikes", "Home Activity", "Maintenance"):
-        cat_evs = [e for e in filtered if e["category"] == cat]
-        if not cat_evs:
+    # 1. POLLUTION SPIKES (all 5 core pollutants)
+    for col in CORE_POLLUTANTS:
+        if col not in view.columns or not view[col].notna().any():
             continue
-        fig.add_trace(
-            go.Scatter(
-                x=[e["focus_ts"] for e in cat_evs],
-                y=[lane_label_for[e["type"]] for e in cat_evs],
-                mode="markers",
-                name=cat,
-                legendgroup=cat,
-                marker=dict(
-                    color=[e["color"] for e in cat_evs],
-                    symbol=[e["symbol"] for e in cat_evs],
-                    size=11,
-                    line=dict(color="#0B1220", width=1.5),
-                ),
-                customdata=[e["hover"] for e in cat_evs],
-                hovertemplate="%{customdata}<extra></extra>",
+        thr = float(spike_thresholds[col])
+        s = view[col].resample("1min").mean().interpolate(limit=3).dropna()
+        if s.empty:
+            continue
+
+        above = s > thr
+        groups = (above != above.shift()).cumsum()
+        dec = 3 if col == "hcho_app" else 1
+
+        for _, seg in s.groupby(groups):
+            if not (seg > thr).all() or len(seg) < 2:
+                continue
+            start_ts = seg.index[0]
+            end_ts = seg.index[-1]
+            peak_ts = seg.idxmax()
+            peak_val = float(seg.max())
+            end_val = float(seg.iloc[-1])
+            is_ongoing = end_ts == s.index[-1]
+            dur_min = int(round((end_ts - start_ts).total_seconds() / 60)) + 1
+            recovery_min = max(1, int(round((end_ts - peak_ts).total_seconds() / 60)))
+            decay_rate = (peak_val - end_val) / recovery_min
+
+            nearest_idx = int(np.abs(view.index - peak_ts).argmin())
+            fan_mode = fmt_raw(view.iloc[nearest_idx].get("fnsp")) if len(view) > 0 else "—"
+
+            cleanup_txt = (
+                "Ongoing"
+                if is_ongoing
+                else f"{recovery_min} min (decay {decay_rate:.2f} {UNITS[col]}/min)"
             )
-        )
-
-    # Anchor Maintenance placeholder lane if empty so Plotly renders the track
-    if "Maintenance (0)" in lanes_bottom_to_top:
-        fig.add_trace(
-            go.Scatter(
-                x=[view.index.min()],
-                y=["Maintenance (0)"],
-                mode="markers",
-                marker=dict(opacity=0, size=1),
-                hoverinfo="skip",
-                showlegend=False,
+            hover = (
+                f"<b>Spike: {SHORT_NAMES[col]}</b><br>"
+                f"Peak: <b>{peak_val:.{dec}f} {UNITS[col]}</b> (threshold &gt;{thr:g})<br>"
+                f"Window: {start_ts.strftime('%d %b %H:%M')} → {'Ongoing' if is_ongoing else end_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                f"Cleanup from peak: {cleanup_txt}<br>"
+                f"Fan at peak: {fan_mode}"
             )
-        )
-
-    fig.update_yaxes(
-        categoryorder="array",
-        categoryarray=lanes_bottom_to_top,
-        gridcolor="rgba(148,163,184,0.12)",
-        zeroline=False,
-        tickfont=dict(size=12),
-    )
-    fig.update_xaxes(
-        range=[view.index.min(), view.index.max()],
-        gridcolor="rgba(148,163,184,0.10)",
-        showspikes=True,
-        spikemode="across",
-        spikesnap="cursor",
-        spikecolor="rgba(148,163,184,0.35)",
-        spikethickness=1,
-        spikedash="dot",
-    )
-    fig.update_layout(
-        height=max(250, 44 * len(lanes_bottom_to_top) + 75),
-        margin=dict(l=10, r=10, t=38, b=10),
-        hovermode="closest",
-        legend=dict(
-            orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            x=0,
-            font=dict(size=12),
-            itemsizing="constant",
-        ),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(255,255,255,0.02)",
-    )
-
-    if not filtered:
-        st.info("No events detected in the selected date range.")
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            events.append(
+                {
+                    "category": "Pollution Spikes",
+                    "type": f"{SHORT_NAMES[col]} Spike",
+                    "start_ts": start_ts,
+                    "end_ts": end_ts,
+                    "focus_ts": peak_ts,
+                    "duration_min": dur_min,
+                    "color": POLLUTANT_COLORS[col],
+                    "symbol": "circle",
+                    "hover": hover,
+                }
+            )
 
     # 2. HOME ACTIVITIES (inferred from 1-min resampled multi-sensor signatures)
     num_cols = [c for c in ("temp_c", "humidity_pct", "pm25_app", "pm10_app", "voc_app") if c in view.columns]
     if num_cols:
         m1 = view[num_cols].resample("1min").mean().interpolate(limit=3)
 
-        # 2a. Window opened / airing: rapid temp drop + RH or VOC drop (or steep temp drop)
+        # 2a. Window opened / airing
         if "temp_c" in m1.columns:
             dt_15 = m1["temp_c"] - m1["temp_c"].shift(15)
             drh_15 = (
@@ -2264,7 +2161,7 @@ def render_event_timeline(view: pd.DataFrame):
                     }
                 )
 
-        # 2b. Cleaning / vacuuming / dusting: coarse PM10 jump >> PM2.5
+        # 2b. Cleaning / vacuuming / dusting
         if "pm10_app" in m1.columns and "pm25_app" in m1.columns:
             pm10_base = m1["pm10_app"].rolling("30min", min_periods=5).median().shift(3)
             pm10_rise = m1["pm10_app"] - pm10_base
@@ -2462,7 +2359,6 @@ def render_event_timeline(view: pd.DataFrame):
         if len(cltr_s) >= 2:
             diffs = cltr_s.diff()
             for ts in diffs[diffs > 50].index:
-                # Skip point marker if already represented by an active cdrr/clsc interval nearby
                 if any(abs((ts - en_ts).total_seconds()) <= 900 for _, en_ts in dc_intervals):
                     continue
                 prev_h = float(cltr_s.loc[:ts].iloc[-2])
@@ -2471,295 +2367,6 @@ def render_event_timeline(view: pd.DataFrame):
                     {
                         "category": "Maintenance",
                         "type": "Deep Clean Cycle",
-                        "start_ts": ts,
-                        "end_ts": ts,
-                        "focus_ts": ts,
-                        "duration_min": 0,
-                        "color": "#2DD4BF",
-                        "symbol": "star-diamond",
-                        "hover": f"<b>Deep Clean Cycle Completed</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Countdown reset: {prev_h:.0f}h → {new_h:.0f}h",
-                    }
-                )
-
-    events.sort(key=lambda e: e["focus_ts"])
-    return events
-
-
-def detect_timeline_events(view: pd.DataFrame, spike_thresholds: dict[str, float]) -> list[dict]:
-    """Extract pollution spikes, inferred home activities, and maintenance events for the timeline."""
-    events: list[dict] = []
-
-    # 1. POLLUTION SPIKES (all 5 core pollutants)
-    for col in CORE_POLLUTANTS:
-        if col not in view.columns or not view[col].notna().any():
-            continue
-        thr = float(spike_thresholds[col])
-        s = view[col].resample("1min").mean().interpolate(limit=3).dropna()
-        if s.empty:
-            continue
-
-        above = s > thr
-        groups = (above != above.shift()).cumsum()
-        dec = 3 if col == "hcho_app" else 1
-
-        for _, seg in s.groupby(groups):
-            if not (seg > thr).all() or len(seg) < 2:
-                continue
-            start_ts = seg.index[0]
-            end_ts = seg.index[-1]
-            peak_ts = seg.idxmax()
-            peak_val = float(seg.max())
-            end_val = float(seg.iloc[-1])
-            is_ongoing = end_ts == s.index[-1]
-            dur_min = int(round((end_ts - start_ts).total_seconds() / 60)) + 1
-            recovery_min = max(1, int(round((end_ts - peak_ts).total_seconds() / 60)))
-            decay_rate = (peak_val - end_val) / recovery_min
-
-            nearest_idx = int(np.abs(view.index - peak_ts).argmin())
-            fan_mode = fmt_raw(view.iloc[nearest_idx].get("fnsp")) if len(view) > 0 else "—"
-
-            cleanup_txt = (
-                "Ongoing"
-                if is_ongoing
-                else f"{recovery_min} min (decay {decay_rate:.2f} {UNITS[col]}/min)"
-            )
-            hover = (
-                f"<b>Spike: {SHORT_NAMES[col]}</b><br>"
-                f"Peak: <b>{peak_val:.{dec}f} {UNITS[col]}</b> (threshold &gt;{thr:g})<br>"
-                f"Window: {start_ts.strftime('%d %b %H:%M')} → {'Ongoing' if is_ongoing else end_ts.strftime('%H:%M')} ({dur_min} min)<br>"
-                f"Cleanup from peak: {cleanup_txt}<br>"
-                f"Fan at peak: {fan_mode}"
-            )
-            events.append(
-                {
-                    "category": "Pollution Spikes",
-                    "type": f"{SHORT_NAMES[col]} Spike",
-                    "start_ts": start_ts,
-                    "end_ts": end_ts,
-                    "focus_ts": peak_ts,
-                    "duration_min": dur_min,
-                    "color": POLLUTANT_COLORS[col],
-                    "symbol": "circle",
-                    "hover": hover,
-                }
-            )
-
-    # 2. HOME ACTIVITIES (inferred from 1-min resampled multi-sensor signatures)
-    num_cols = [c for c in ("temp_c", "humidity_pct", "pm25_app", "pm10_app", "voc_app") if c in view.columns]
-    if num_cols:
-        m1 = view[num_cols].resample("1min").mean().interpolate(limit=3)
-
-        # 2a. Window opened / airing: rapid temp drop + RH or VOC drop (or steep temp drop)
-        if "temp_c" in m1.columns:
-            dt_15 = m1["temp_c"] - m1["temp_c"].shift(15)
-            drh_15 = (
-                (m1["humidity_pct"] - m1["humidity_pct"].shift(15))
-                if "humidity_pct" in m1.columns
-                else pd.Series(0.0, index=m1.index)
-            )
-            dvoc_15 = (
-                (m1["voc_app"] - m1["voc_app"].shift(15))
-                if "voc_app" in m1.columns
-                else pd.Series(0.0, index=m1.index)
-            )
-            win_flag = ((dt_15 <= -0.7) & ((drh_15 <= -3.5) | (dvoc_15 <= -0.5))) | (dt_15 <= -1.2)
-
-            for st_ts, en_ts in _merge_flag_intervals(win_flag, min_len=2, gap_tolerance_min=8):
-                look_start = st_ts - pd.Timedelta(minutes=15)
-                seg_t = m1["temp_c"].loc[look_start:en_ts].dropna()
-                t_drop = float(seg_t.min() - seg_t.iloc[0]) if len(seg_t) >= 2 else 0.0
-                rh_note = ""
-                if "humidity_pct" in m1.columns:
-                    seg_h = m1["humidity_pct"].loc[look_start:en_ts].dropna()
-                    if len(seg_h) >= 2:
-                        rh_note = f"<br>Humidity shift: {float(seg_h.min() - seg_h.iloc[0]):+.0f}%"
-                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
-                mid_ts = st_ts + (en_ts - st_ts) / 2
-                hover = (
-                    f"<b>Window Opened / Airing</b><br>"
-                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
-                    f"Temp drop: {t_drop:+.1f} °C{rh_note}"
-                )
-                events.append(
-                    {
-                        "category": "Home Activity",
-                        "type": "Window Opened",
-                        "start_ts": st_ts,
-                        "end_ts": en_ts,
-                        "focus_ts": mid_ts,
-                        "duration_min": dur_min,
-                        "color": "#06B6D4",
-                        "symbol": "triangle-down",
-                        "hover": hover,
-                    }
-                )
-
-        # 2b. Cleaning / vacuuming / dusting: coarse PM10 jump >> PM2.5
-        if "pm10_app" in m1.columns and "pm25_app" in m1.columns:
-            pm10_base = m1["pm10_app"].rolling("30min", min_periods=5).median().shift(3)
-            pm10_rise = m1["pm10_app"] - pm10_base
-            coarse_excess = m1["pm10_app"] - m1["pm25_app"]
-            clean_flag = (pm10_rise >= 15.0) & (
-                (coarse_excess >= 10.0) | (m1["pm10_app"] >= 1.6 * m1["pm25_app"].clip(lower=1.0))
-            )
-
-            for st_ts, en_ts in _merge_flag_intervals(clean_flag, min_len=2, gap_tolerance_min=8):
-                seg10 = m1["pm10_app"].loc[st_ts:en_ts].dropna()
-                seg25 = m1["pm25_app"].loc[st_ts:en_ts].dropna()
-                peak_ts = seg10.idxmax() if not seg10.empty else st_ts
-                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
-                hover = (
-                    f"<b>Cleaning / Dust Resuspension</b><br>"
-                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
-                    f"Peak PM10: {float(seg10.max()):.0f} µg/m³ · PM2.5: {float(seg25.max()):.0f} µg/m³"
-                )
-                events.append(
-                    {
-                        "category": "Home Activity",
-                        "type": "Cleaning / Dust",
-                        "start_ts": st_ts,
-                        "end_ts": en_ts,
-                        "focus_ts": peak_ts,
-                        "duration_min": dur_min,
-                        "color": "#A855F7",
-                        "symbol": "square",
-                        "hover": hover,
-                    }
-                )
-
-        # 2c. Cooking / vapors vs 2d. Isolated VOC / aerosol burst
-        if "voc_app" in m1.columns:
-            voc_base = m1["voc_app"].rolling("30min", min_periods=5).median().shift(3)
-            voc_rise = m1["voc_app"] - voc_base
-
-            if "pm25_app" in m1.columns:
-                pm25_base = m1["pm25_app"].rolling("30min", min_periods=5).median().shift(3)
-                pm25_rise = m1["pm25_app"] - pm25_base
-
-                cook_flag = (voc_rise >= 1.2) & (pm25_rise >= 10.0)
-                for st_ts, en_ts in _merge_flag_intervals(cook_flag, min_len=2, gap_tolerance_min=10):
-                    seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
-                    seg_p = m1["pm25_app"].loc[st_ts:en_ts].dropna()
-                    peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
-                    dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
-                    hover = (
-                        f"<b>Cooking / Vapors</b><br>"
-                        f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
-                        f"Peak VOC: {float(seg_v.max()):.1f} idx · Peak PM2.5: {float(seg_p.max()):.0f} µg/m³"
-                    )
-                    events.append(
-                        {
-                            "category": "Home Activity",
-                            "type": "Cooking / Vapors",
-                            "start_ts": st_ts,
-                            "end_ts": en_ts,
-                            "focus_ts": peak_ts,
-                            "duration_min": dur_min,
-                            "color": "#FB923C",
-                            "symbol": "pentagon",
-                            "hover": hover,
-                        }
-                    )
-
-                voc_only_flag = (voc_rise >= 1.5) & (pm25_rise < 5.0)
-            else:
-                voc_only_flag = voc_rise >= 1.5
-
-            for st_ts, en_ts in _merge_flag_intervals(voc_only_flag, min_len=2, gap_tolerance_min=6):
-                seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
-                peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
-                dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
-                hover = (
-                    f"<b>Aerosol / Chemical VOC Burst</b><br>"
-                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
-                    f"Peak VOC: {float(seg_v.max()):.1f} idx (PM2.5 unchanged)"
-                )
-                events.append(
-                    {
-                        "category": "Home Activity",
-                        "type": "Aerosol / VOC Burst",
-                        "start_ts": st_ts,
-                        "end_ts": en_ts,
-                        "focus_ts": peak_ts,
-                        "duration_min": dur_min,
-                        "color": "#FBBF24",
-                        "symbol": "hexagon",
-                        "hover": hover,
-                    }
-                )
-
-    # 3. MAINTENANCE EVENTS (water tank, filter replacement, deep clean)
-    if "wacd" in view.columns:
-        w_s = view["wacd"].fillna("").astype(str).str.strip().str.upper()
-        valid_w = w_s[w_s != ""]
-        if len(valid_w) >= 2:
-            is_alert = valid_w != "NONE"
-            refills = valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index
-            empties = valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index
-
-            for ts in empties:
-                code = valid_w.loc[ts]
-                events.append(
-                    {
-                        "category": "Maintenance",
-                        "type": "Water Tank Empty",
-                        "start_ts": ts,
-                        "end_ts": ts,
-                        "focus_ts": ts,
-                        "duration_min": 0,
-                        "color": "#EF4444",
-                        "symbol": "x",
-                        "hover": f"<b>Water Tank Empty Alert</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Alert code: {code}",
-                    }
-                )
-
-            for ts in refills:
-                events.append(
-                    {
-                        "category": "Maintenance",
-                        "type": "Water Tank Refilled",
-                        "start_ts": ts,
-                        "end_ts": ts,
-                        "focus_ts": ts,
-                        "duration_min": 0,
-                        "color": "#38BDF8",
-                        "symbol": "diamond",
-                        "hover": f"<b>Water Tank Refilled</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Humidifier reservoir topped up",
-                    }
-                )
-
-    if "hflr" in view.columns:
-        hflr_s = pd.to_numeric(view["hflr"], errors="coerce").dropna()
-        if len(hflr_s) >= 2:
-            diffs = hflr_s.diff()
-            for ts in diffs[diffs > 5].index:
-                prev_v = float(hflr_s.loc[:ts].iloc[-2])
-                new_v = float(hflr_s.loc[ts])
-                events.append(
-                    {
-                        "category": "Maintenance",
-                        "type": "Filter Replaced",
-                        "start_ts": ts,
-                        "end_ts": ts,
-                        "focus_ts": ts,
-                        "duration_min": 0,
-                        "color": "#22C55E",
-                        "symbol": "star",
-                        "hover": f"<b>HEPA + Carbon Filter Replaced</b><br>Time: {ts.strftime('%d %b %H:%M')}<br>Life reset: {prev_v:.0f}% → {new_v:.0f}%",
-                    }
-                )
-
-    if "cltr" in view.columns:
-        cltr_s = pd.to_numeric(view["cltr"], errors="coerce").dropna()
-        if len(cltr_s) >= 2:
-            diffs = cltr_s.diff()
-            for ts in diffs[diffs > 50].index:
-                prev_h = float(cltr_s.loc[:ts].iloc[-2])
-                new_h = float(cltr_s.loc[ts])
-                events.append(
-                    {
-                        "category": "Maintenance",
-                        "type": "Deep Clean Completed",
                         "start_ts": ts,
                         "end_ts": ts,
                         "focus_ts": ts,
@@ -2934,7 +2541,8 @@ def render_event_timeline(view: pd.DataFrame):
     if not filtered:
         st.info("No events detected in the selected date range.")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-    
+
+
 def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFrame:
     s = view[col].resample("1min").mean().interpolate(limit=3).dropna()
     if s.empty:
@@ -3145,7 +2753,6 @@ def dashboard():
             "humidity_pct": 2.0,
         }
 
-        # Build Overall AQI severity series for the first card
         aqi_scores = pd.DataFrame(index=win_df.index)
         for c in CORE_POLLUTANTS:
             if c in win_df.columns:
@@ -3334,7 +2941,6 @@ def dashboard():
                     </div>
                     """
                 )
-                
 
         st.divider()
 
@@ -3543,7 +3149,7 @@ def dashboard():
 
         st.divider()
 
-        # --- QUICK SUMMARY (LAST 24H) ---
+        # --- QUICK SUMMARY (LAST 24H) WITH KPI PILLS & DELTAS ---
         qs = build_quick_summary(df)
         render_html(
             f"""
@@ -3563,33 +3169,44 @@ def dashboard():
         voc_val, voc_d = qs["voc"]
         t_val, t_d = qs["temp"]
         h_val, h_d = qs["hum"]
-        mist_pct, mist_h = qs["mist"]
-
-        def fmt_delta(d, unit=""):
-            if d is None:
-                return "No prior 24h yet"
-            sign = "+" if d > 0 else ""
-            return f"{sign}{d}{unit} vs prev 24h"
+        mist_pct, mist_h, mist_d = qs["mist"]
 
         q_cards = [
-            ("24h Good AQI", f"{qs['good_pct']:.1f}%", f"Cleanest 1h: {qs['cleanest'][0]} µg/m³" if qs["cleanest"][0] is not None else "—"),
-            ("24h Avg PM2.5", f"{pm_val} µg/m³" if pm_val is not None else "—", fmt_delta(pm_d, " µg/m³")),
-            ("24h Avg VOC", f"{voc_val} idx" if voc_val is not None else "—", fmt_delta(voc_d, " idx")),
-            ("24h Climate", f"{t_val}°C · {h_val:.0f}%" if t_val is not None and h_val is not None else "—", fmt_delta(t_d, "°C")),
-            ("Mist Duty Cycle", f"{mist_pct:.0f}%" if mist_pct is not None else "—", f"~{mist_h} h active misting" if mist_h is not None else "—"),
+            (
+                "24h Good AQI",
+                f"{qs['good_pct']:.1f}%",
+                delta_pill_html(qs["good_delta"], "%", higher_is_better=True, suffix="vs 24h", fallback_text="No prior 24h"),
+                f"Cleanest 1h: {qs['cleanest'][0]} µg/m³" if qs["cleanest"][0] is not None else "",
+            ),
+            (
+                "24h Avg PM2.5",
+                f"{pm_val} µg/m³" if pm_val is not None else "—",
+                delta_pill_html(pm_d, " µg/m³", higher_is_better=False, suffix="vs 24h", fallback_text="No prior 24h"),
+                "",
+            ),
+            (
+                "24h Avg VOC",
+                f"{voc_val} idx" if voc_val is not None else "—",
+                delta_pill_html(voc_d, " idx", higher_is_better=False, suffix="vs 24h", fallback_text="No prior 24h"),
+                "",
+            ),
+            (
+                "24h Climate",
+                f"{t_val}°C · {h_val:.0f}%" if t_val is not None and h_val is not None else "—",
+                delta_pill_html(t_d, "°C", higher_is_better=None, suffix="vs 24h", fallback_text="No prior 24h"),
+                f"Humidity {h_d:+.0f}% vs 24h" if h_d is not None else "",
+            ),
+            (
+                "Mist Duty Cycle",
+                f"{mist_pct:.0f}%" if mist_pct is not None else "—",
+                delta_pill_html(mist_d, "%", higher_is_better=None, suffix="vs 24h", decimals=0, fallback_text="No prior 24h"),
+                f"~{mist_h} h active misting" if mist_h is not None else "",
+            ),
         ]
 
-        for qbox, (qtitle, qmain, qsub) in zip(q_cols, q_cards):
+        for qbox, (qtitle, qmain, qpill, qextra) in zip(q_cols, q_cards):
             with qbox:
-                render_html(
-                    f"""
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px;">
-                        <div style="font-size:0.78rem; opacity:0.68; margin-bottom:3px;">{qtitle}</div>
-                        <div style="font-size:1.25rem; font-weight:700; line-height:1.25;">{qmain}</div>
-                        <div style="font-size:0.72rem; opacity:0.55; margin-top:4px;">{qsub}</div>
-                    </div>
-                    """
-                )
+                render_html(kpi_pill_card_html(qtitle, qmain, qpill, qextra))
 
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
@@ -3834,7 +3451,11 @@ def dashboard():
             prev_start = prev_end - pd.Timedelta(days=30)
             cur_df = df[(df.index > start_ts) & (df.index <= end_ts)]
             prev_df = df[(df.index > prev_start) & (df.index <= prev_end)]
-            period_caption = f"Rolling 30 days ({cur_df.index[0].strftime('%d %b')} – {cur_df.index[-1].strftime('%d %b %Y')})"
+            period_caption = (
+                f"Rolling 30 days ({cur_df.index[0].strftime('%d %b')} – {cur_df.index[-1].strftime('%d %b %Y')})"
+                if not cur_df.empty
+                else "Rolling 30 days"
+            )
         else:
             chosen_p = next(p for p, lbl in month_labels.items() if lbl == selected_period)
             start_ts = pd.Timestamp(chosen_p.start_time, tz=TIMEZONE)
@@ -3853,114 +3474,219 @@ def dashboard():
             st.warning("No readings found for the selected period.")
             st.stop()
 
-        # --- 1. COMPACT STRIP (FIRST THING USER READS) ---
+        # --- 1. KPI PILLS WITH DELTAS ---
         strip = compute_period_strip(cur_df, prev_df)
         s_cols = st.columns(5)
 
-        good_delta_str = (
-            f"{strip['good_delta']:+.1f}% vs prior"
-            if strip["good_delta"] is not None
-            else "No prior baseline"
-        )
-        pm_delta_str = (
-            f"{strip['pm25_delta']:+.1f} µg/m³ vs prior"
-            if strip["pm25_delta"] is not None
-            else "No prior baseline"
-        )
-        voc_delta_str = (
-            f"{strip['voc_delta']:+.1f} idx vs prior"
-            if strip["voc_delta"] is not None
-            else "No prior baseline"
-        )
         runtime_main = f"{strip['active_h']:.0f} h" if strip["active_h"] is not None else "—"
-        runtime_sub = f"Mist active: {strip['mist_h']:.1f} h" if strip["mist_h"] is not None else "Mist not logged"
+        runtime_extra = f"Mist active: {strip['mist_h']:.1f} h" if strip["mist_h"] is not None else "Mist not logged"
         water_main = f"~{strip['water_l']:.1f} L" if strip["water_l"] is not None else "—"
-        water_sub = (
+        water_extra = (
             f"{strip['refills']} tank refill(s)"
             if strip["refills"] is not None
             else "Refills not logged"
         )
 
         strip_cards = [
-            ("Good AQI", f"{strip['good_pct']:.1f}%" if strip["good_pct"] is not None else "—", good_delta_str),
-            ("Mean PM2.5", f"{strip['pm25_avg']:.1f} µg/m³" if strip["pm25_avg"] is not None else "—", pm_delta_str),
-            ("Mean VOC", f"{strip['voc_avg']:.1f} idx" if strip["voc_avg"] is not None else "—", voc_delta_str),
-            ("Purifier runtime", runtime_main, runtime_sub),
-            ("Est. water used", water_main, water_sub),
+            (
+                "Good AQI",
+                f"{strip['good_pct']:.1f}%" if strip["good_pct"] is not None else "—",
+                delta_pill_html(strip["good_delta"], "%", higher_is_better=True),
+                "",
+            ),
+            (
+                "Mean PM2.5",
+                f"{strip['pm25_avg']:.1f} µg/m³" if strip["pm25_avg"] is not None else "—",
+                delta_pill_html(strip["pm25_delta"], " µg/m³", higher_is_better=False),
+                "",
+            ),
+            (
+                "Mean VOC",
+                f"{strip['voc_avg']:.1f} idx" if strip["voc_avg"] is not None else "—",
+                delta_pill_html(strip["voc_delta"], " idx", higher_is_better=False),
+                "",
+            ),
+            (
+                "Purifier runtime",
+                runtime_main,
+                delta_pill_html(strip["active_delta"], " h", higher_is_better=None),
+                runtime_extra,
+            ),
+            (
+                "Est. water used",
+                water_main,
+                delta_pill_html(strip["water_delta"], " L", higher_is_better=None),
+                water_extra,
+            ),
         ]
 
-        for col_box, (k_title, k_val, k_sub) in zip(s_cols, strip_cards):
+        for col_box, (k_title, k_val, k_pill, k_extra) in zip(s_cols, strip_cards):
             with col_box:
-                render_html(
-                    f"""
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:12px 14px;">
-                        <div style="font-size:0.78rem; opacity:0.68; margin-bottom:3px;">{k_title}</div>
-                        <div style="font-size:1.25rem; font-weight:700; line-height:1.25;">{k_val}</div>
-                        <div style="font-size:0.72rem; opacity:0.55; margin-top:4px;">{k_sub}</div>
-                    </div>
-                    """
-                )
+                render_html(kpi_pill_card_html(k_title, k_val, k_pill, k_extra))
 
         st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
 
-        # --- 2. CALENDAR HEATMAP + ROUTINE PATTERN HEATMAP ---
+        # --- 2. ENGLISH IJP (0–6) BAR CHARTS ---
+        ijp_dist_fig, ijp_daily_fig, ijp_stats = build_ijp_charts(cur_df)
+        if ijp_dist_fig is not None and ijp_daily_fig is not None:
+            ijp_hdr_l, ijp_hdr_r = st.columns([2.2, 1.8], vertical_alignment="center")
+            ijp_hdr_l.subheader(":material/bar_chart: Air Quality Index (IJP 0–6)")
+            ijp_hdr_r.caption(
+                f"Mean IJP: **{ijp_stats['mean_ijp']:.2f}** · Dominant class: **{ijp_stats['dominant_level']}** ({ijp_stats['dominant_pct']:.1f}%)"
+            )
+            ijp_c1, ijp_c2 = st.columns([1.05, 1.25])
+            with ijp_c1:
+                with st.container(border=True):
+                    st.caption("Time distribution across IJP levels (0–6)")
+                    st.plotly_chart(ijp_dist_fig, use_container_width=True, config={"displayModeBar": False})
+            with ijp_c2:
+                with st.container(border=True):
+                    st.caption("Daily mean & peak IJP (0–6)")
+                    st.plotly_chart(ijp_daily_fig, use_container_width=True, config={"displayModeBar": False})
+
+        # --- 3. CALENDAR HEATMAP + ROUTINE PATTERN HEATMAP (ALL METRICS) ---
         hm_l, hm_r = st.columns([1.05, 1.25])
         with hm_l:
             st.subheader(":material/calendar_month: Daily PM2.5 calendar")
-            st.plotly_chart(build_calendar_heatmap(cur_df), use_container_width=True)
+            st.plotly_chart(build_calendar_heatmap(cur_df), use_container_width=True, config={"displayModeBar": False})
 
         with hm_r:
-            rh_hdr1, rh_hdr2 = st.columns([1.5, 1.0], vertical_alignment="center")
+            rh_hdr1, rh_hdr2 = st.columns([1.45, 1.05], vertical_alignment="center")
             rh_hdr1.subheader(":material/schedule: Routine by hour & weekday")
             routine_metric = rh_hdr2.selectbox(
                 "Routine metric",
-                options=["pm25_app", "voc_app", "humidity_pct", "temp_c"],
-                format_func=lambda c: SHORT_NAMES.get(c, METRICS.get(c, c)),
+                options=list(ROUTINE_METRIC_OPTIONS.keys()),
+                format_func=lambda c: ROUTINE_METRIC_OPTIONS[c][0],
                 label_visibility="collapsed",
                 key="monthly_routine_metric",
             )
-            st.plotly_chart(build_routine_heatmap(cur_df, routine_metric), use_container_width=True)
+            st.plotly_chart(
+                build_routine_heatmap(cur_df, routine_metric),
+                use_container_width=True,
+                config={"displayModeBar": False},
+            )
 
-        # --- 3. INDOOR VS OUTDOOR MONTHLY SMOG OVERLAY ---
-        st.subheader(":material/air: Indoor vs. Outdoor PM2.5 (Warsaw)")
+        # --- 4. INDOOR VS OUTDOOR PM2.5 (WILANÓW, WARSAW) ---
+        st.subheader(":material/air: Indoor vs. Outdoor PM2.5 (Wilanów, Warsaw)")
         in_daily = cur_df["pm25_app"].resample("1D").mean().dropna() if "pm25_app" in cur_df.columns else pd.Series(dtype=float)
         if not in_daily.empty:
             s_d = in_daily.index.min().strftime("%Y-%m-%d")
             e_d = in_daily.index.max().strftime("%Y-%m-%d")
             out_daily = fetch_outdoor_daily_pm25(s_d, e_d)
+            outdoor_live = fetch_outdoor_warsaw()
+            gios_station = (outdoor_live or {}).get("station_name") or "GIOŚ Wilanów"
+
+            in_mean = float(in_daily.mean())
+            if not out_daily.empty:
+                aligned = pd.DataFrame(
+                    {
+                        "indoor": in_daily.tz_localize(None),
+                        "outdoor": out_daily,
+                    }
+                ).dropna()
+                out_mean = float(aligned["outdoor"].mean()) if not aligned.empty else float(out_daily.mean())
+                in_aligned_mean = float(aligned["indoor"].mean()) if not aligned.empty else in_mean
+                reduction_pct = ((out_mean - in_aligned_mean) / out_mean * 100.0) if out_mean > 0 else 0.0
+                io_ratio = (in_aligned_mean / out_mean) if out_mean > 0 else np.nan
+
+                if not aligned.empty:
+                    worst_day = aligned["outdoor"].idxmax()
+                    worst_out = float(aligned.loc[worst_day, "outdoor"])
+                    worst_in = float(aligned.loc[worst_day, "indoor"])
+                    worst_txt = f"{worst_day.strftime('%d %b')}: {worst_out:.0f} out → {worst_in:.1f} in"
+                else:
+                    worst_txt = "—"
+
+                io_cols = st.columns(4)
+                io_cards = [
+                    (
+                        "Mean Indoor PM2.5",
+                        f"{in_mean:.1f} µg/m³",
+                        delta_pill_html(round(in_aligned_mean - out_mean, 1), " µg/m³", higher_is_better=False, suffix="vs outdoor"),
+                        "Dyson PH2 sensor",
+                    ),
+                    (
+                        "Mean Outdoor PM2.5",
+                        f"{out_mean:.1f} µg/m³",
+                        delta_pill_html(None, fallback_text=f"Nearest: {gios_station}"),
+                        "Wilanów daily mean",
+                    ),
+                    (
+                        "Filtration Protection",
+                        f"{reduction_pct:+.0f}%",
+                        delta_pill_html(
+                            round(-reduction_pct, 0),
+                            "%",
+                            higher_is_better=False,
+                            suffix="indoor vs out",
+                            decimals=0,
+                        ),
+                        f"I/O ratio: {io_ratio:.2f}" if pd.notna(io_ratio) else "",
+                    ),
+                    (
+                        "Peak Outdoor Smog Day",
+                        worst_txt,
+                        delta_pill_html(None, fallback_text="WHO 24h limit: 15 µg/m³"),
+                        "Outdoor peak vs indoor",
+                    ),
+                ]
+                for io_box, (ititle, imain, ipill, iextra) in zip(io_cols, io_cards):
+                    with io_box:
+                        render_html(kpi_pill_card_html(ititle, imain, ipill, iextra))
+
+                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
             io_fig = go.Figure()
+            if not out_daily.empty:
+                io_fig.add_trace(
+                    go.Bar(
+                        x=out_daily.index,
+                        y=out_daily.values,
+                        name="Outdoor PM2.5 (Wilanów)",
+                        marker=dict(color="rgba(249, 115, 22, 0.35)", line=dict(color="#F97316", width=1)),
+                        hovertemplate="Outdoor PM2.5: %{y:.1f} µg/m³<extra></extra>",
+                    )
+                )
             io_fig.add_trace(
                 go.Scatter(
                     x=in_daily.index.tz_localize(None),
                     y=in_daily.values,
                     mode="lines+markers",
                     name="Indoor PM2.5 (Dyson)",
-                    line=dict(color="#22C55E", width=2.5),
+                    line=dict(color="#22C55E", width=2.8),
+                    marker=dict(size=6, color="#22C55E", line=dict(color="#0B1220", width=1)),
+                    hovertemplate="Indoor PM2.5: %{y:.1f} µg/m³<extra></extra>",
                 )
             )
-            if not out_daily.empty:
-                io_fig.add_trace(
-                    go.Scatter(
-                        x=out_daily.index,
-                        y=out_daily.values,
-                        mode="lines+markers",
-                        name="Outdoor PM2.5 (Open-Meteo)",
-                        line=dict(color="#F97316", width=2, dash="dot"),
-                    )
-                )
-            else:
+            io_fig.add_hline(
+                y=15.0,
+                line_dash="dot",
+                line_width=1,
+                line_color="rgba(148, 163, 184, 0.6)",
+                annotation_text="WHO 24h (15 µg/m³)",
+                annotation_position="top left",
+                annotation_font_size=10,
+            )
+            if out_daily.empty:
                 st.caption("Outdoor historical PM2.5 unavailable (offline or timed out); showing indoor daily mean only.")
 
-            io_fig.update_layout(
-                height=260,
-                margin=dict(l=10, r=10, t=10, b=10),
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
-                yaxis_title="PM2.5 (µg/m³)",
+            io_fig.update_yaxes(
+                title="PM2.5 (µg/m³)",
+                gridcolor="rgba(148,163,184,0.12)",
+                zeroline=False,
             )
-            st.plotly_chart(io_fig, use_container_width=True)
+            io_fig.update_xaxes(gridcolor="rgba(148,163,184,0.10)")
+            io_fig.update_layout(
+                height=280,
+                margin=dict(l=10, r=10, t=28, b=10),
+                hovermode="x unified",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(255,255,255,0.02)",
+            )
+            st.plotly_chart(io_fig, use_container_width=True, config={"displayModeBar": False})
 
-        # --- 4. TOP POLLUTION EPISODES + RECOVERY LEADERBOARD ---
+        # --- 5. TOP POLLUTION EPISODES + RECOVERY LEADERBOARD ---
         st.subheader(":material/bolt: Top pollution episodes & recovery")
         ep_frames = []
         for ep_col, ep_thr in [("pm25_app", 15.0), ("voc_app", 4.0), ("pm10_app", 45.0)]:
@@ -3977,7 +3703,7 @@ def dashboard():
         else:
             st.success("No pollution spikes above threshold in this period.")
 
-        # --- 5. CLEAN EXPORT ---
+        # --- 6. CLEAN EXPORT ---
         ex_c1, ex_c2 = st.columns([1.0, 2.5], vertical_alignment="top")
         with ex_c1:
             safe_slug = selected_period.lower().replace(" ", "_")
@@ -3996,8 +3722,8 @@ def dashboard():
                 f"- Good AQI: {strip['good_pct']}%" if strip["good_pct"] is not None else "- Good AQI: —",
                 f"- Mean PM2.5: {strip['pm25_avg']} µg/m³" if strip["pm25_avg"] is not None else "- Mean PM2.5: —",
                 f"- Mean VOC: {strip['voc_avg']} idx" if strip["voc_avg"] is not None else "- Mean VOC: —",
-                f"- Purifier runtime: {runtime_main} ({runtime_sub})",
-                f"- Est. water used: {water_main} ({water_sub})",
+                f"- Purifier runtime: {runtime_main} ({runtime_extra})",
+                f"- Est. water used: {water_main} ({water_extra})",
             ]
             with st.expander("Markdown summary"):
                 st.code("\n".join(md_lines), language="markdown")

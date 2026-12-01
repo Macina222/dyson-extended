@@ -39,11 +39,31 @@ cfg = load_cfg()
 serial, root = cfg["serial"], cfg["root"]
 os.makedirs(OUT_DIR, exist_ok=True)
 
-STATE_KEYS = ("fpwr", "fnsp", "auto", "hume", "humt", "hflr", "haut", "rect", "msta", "wacd", "cltr")
+STATE_KEYS = ("fpwr", "fnsp", "auto", "hume", "humt", "hflr", "haut", "rect", "msta", "wacd", "cltr", "nmod")
 COLS = ["timestamp_utc", "temp_c", "humidity_pct", "pm25", "pm10",
         "pm25_raw", "pm10_raw", "voc", "nox", "hcho", "hcho_raw"] + list(STATE_KEYS)
 state = {}
 last_ts = None
+
+def migrate_csv_header():
+    if not os.path.exists(OUT):
+        return
+    with open(OUT, "r", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows or rows[0] == COLS:
+        return
+    old_header = rows[0]
+    tmp = OUT + ".tmp"
+    with open(tmp, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(COLS)
+        for r in rows[1:]:
+            mapping = dict(zip(old_header, r))
+            w.writerow([mapping.get(c, "") for c in COLS])
+    os.replace(tmp, OUT)
+    print(now(), "migrated CSV header to include nmod", flush=True)
+
+migrate_csv_header()
 
 def num(v):
     try:
