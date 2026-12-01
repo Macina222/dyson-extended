@@ -2,7 +2,7 @@
 import csv
 import json
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -11,10 +11,10 @@ from zoneinfo import ZoneInfo
 PORT = 8000
 TZ = ZoneInfo("Europe/Warsaw")
 
-# Auto-detect env.csv in script dir, ~/Dyson, or Android shared storage
 CANDIDATES = [
     Path(__file__).resolve().parent / "env.csv",
     Path.home() / "Dyson" / "env.csv",
+    Path.home() / "storage" / "shared" / "DysonData" / "env.csv",
     Path.home() / "storage" / "shared" / "Dyson" / "env.csv",
 ]
 
@@ -37,6 +37,8 @@ CUTOFFS = {
 
 LABELS = {"pm25": "PM2.5", "pm10": "PM10", "voc": "VOC (LZO)", "nox": "NO2", "hcho": "HCHO"}
 UNITS = {"pm25": "µg/m³", "pm10": "µg/m³", "voc": "index", "nox": "index", "hcho": "mg/m³"}
+
+IDLE_CLSC = {"", "NONE", "OFF", "CLNO", "CLCM", "INV", "NAN"}
 
 
 def find_csv() -> Path:
@@ -84,6 +86,9 @@ def parse_row(r: dict) -> dict | None:
         "cltr": to_float(r.get("cltr")),
         "wath": to_float(r.get("wath")),
         "wacd": (r.get("wacd") or "").strip(),
+        "nmod": (r.get("nmod") or "").strip(),
+        "cdrr": to_float(r.get("cdrr")),
+        "clsc": (r.get("clsc") or "").strip(),
     }
 
 
@@ -92,8 +97,7 @@ def load_rows(max_rows: int = 3000) -> list[dict]:
     with path.open("r", encoding="utf-8", errors="replace") as f:
         reader = csv.DictReader(f)
         raw_rows = list(reader)[-max_rows:]
-    parsed = [p for r in raw_rows if (p := parse_row(r)) is not None]
-    return parsed
+    return [p for r in raw_rows if (p := parse_row(r)) is not None]
 
 
 def severity(val: float | None, key: str) -> tuple[int, float]:
@@ -111,9 +115,11 @@ def severity(val: float | None, key: str) -> tuple[int, float]:
 
 def optimal_humidity(temp_c: float, dew_low: float = 7.0, dew_high: float = 12.0) -> list[float]:
     a, b = 17.62, 243.12
+
     def rh(d):
         val = 100.0 * math.exp(a * d / (b + d) - a * temp_c / (b + temp_c))
         return round(min(max(val, 30.0), 60.0), 1)
+
     return [rh(dew_low), rh(dew_high)]
 
 
@@ -145,7 +151,6 @@ def build_now_payload() -> dict:
     t_c = last["temp_c"]
     opt_rh = optimal_humidity(t_c) if t_c is not None else [39.0, 55.0]
 
-    # Trailing 24h humidifier duty cycle & mist hours
     cut_24 = last["ts"] - timedelta(hours=24)
     recent = [r for r in rows if r["ts"] >= cut_24]
     mist_duty = (
@@ -155,8 +160,11 @@ def build_now_payload() -> dict:
     )
 
     clean_h = last["cltr"]
-    clean_max = last["wath"] or 1350.0
+    clean_max = last["wath"] if (last["wath"] and last["wath"] > 0) else 1350.0
     haut_on = last["haut"].upper() == "ON"
+    clsc_up = last["clsc"].upper()
+    cdrr_val = last["cdrr"]
+    dc_active = (clsc_up not in IDLE_CLSC) or (cdrr_val is not None and 0 < cdrr_val < 60)
 
     return {
         "timestamp": last["ts"].isoformat(),
@@ -181,6 +189,8 @@ def build_now_payload() -> dict:
             "power": last["fpwr"],
             "fan_speed": last["fnsp"],
             "auto_mode": last["auto"],
+            "night_mode": last["nmod"].upper() == "ON",
+            "night_mode_raw": last["nmod"],
             "humidifier_enabled": last["hume"].upper() == "HUMD",
             "mist_active": last["msta"].upper() == "HUMD",
             "auto_humidity": haut_on,
@@ -189,6 +199,9 @@ def build_now_payload() -> dict:
             "filter_life_pct": last["hflr"],
             "deep_clean_hours_left": clean_h,
             "deep_clean_cycle_hours": clean_max,
+            "deep_clean_active": dc_active,
+            "deep_clean_minutes_left": int(cdrr_val) if cdrr_val is not None else None,
+            "deep_clean_stage": last["clsc"],
             "mist_duty_24h_pct": round(mist_duty * 100.0, 1),
         },
     }
@@ -212,21 +225,24 @@ def build_history_payload(hours: int = 6, step_min: int = 2) -> dict:
     points = []
     for b in sorted(buckets):
         grp = buckets[b]
+
         def avg(k):
             vals = [x[k] for x in grp if x[k] is not None]
             return round(sum(vals) / len(vals), 3 if k == "hcho" else 1) if vals else None
 
-        points.append({
-            "t": grp[-1]["ts"].strftime("%H:%M"),
-            "ts": grp[-1]["ts"].isoformat(),
-            "pm25": avg("pm25"),
-            "pm10": avg("pm10"),
-            "voc": avg("voc"),
-            "nox": avg("nox"),
-            "hcho": avg("hcho"),
-            "temp_c": avg("temp_c"),
-            "humidity_pct": avg("humidity_pct"),
-        })
+        points.append(
+            {
+                "t": grp[-1]["ts"].strftime("%H:%M"),
+                "ts": grp[-1]["ts"].isoformat(),
+                "pm25": avg("pm25"),
+                "pm10": avg("pm10"),
+                "voc": avg("voc"),
+                "nox": avg("nox"),
+                "hcho": avg("hcho"),
+                "temp_c": avg("temp_c"),
+                "humidity_pct": avg("humidity_pct"),
+            }
+        )
     return {"hours": hours, "step_min": step_min, "points": points}
 
 
@@ -266,10 +282,11 @@ async function refresh(){
      <div class="val">${p.value ?? '—'} <span style="font-size:.75rem;font-weight:400;opacity:.65">${p.unit}</span></div></div>`
   ).join('');
   const s = d.state;
+  const dcTxt = s.deep_clean_active ? `ACTIVE (${s.deep_clean_minutes_left ?? '?'}m left)` : `${s.deep_clean_hours_left}h`;
   document.getElementById('state').innerHTML = `
     <div class="lbl" style="font-weight:700;margin-bottom:6px">PURIFIER STATE</div>
-    <div class="sub" style="opacity:.9">Power: <b>${s.power}</b> · Fan: <b>${s.fan_speed}</b> · Target: <b>${s.target_humidity_pct}%</b></div>
-    <div class="sub" style="opacity:.9">Tank: <b>${s.water_tank_ok ? 'OK' : s.water_alert_code}</b> · Filter: <b>${s.filter_life_pct}%</b> · Deep clean: <b>${s.deep_clean_hours_left}h</b></div>`;
+    <div class="sub" style="opacity:.9">Power: <b>${s.power}</b> · Fan: <b>${s.fan_speed}</b> · Night: <b>${s.night_mode ? 'ON' : 'OFF'}</b> · Target: <b>${d.climate.target_humidity_pct}%</b></div>
+    <div class="sub" style="opacity:.9">Tank: <b>${s.water_tank_ok ? 'OK' : s.water_alert_code}</b> · Filter: <b>${s.filter_life_pct}%</b> · Deep clean: <b>${dcTxt}</b></div>`;
 }
 refresh(); setInterval(refresh, 30000);
 </script>
@@ -307,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, err, "application/json")
 
     def log_message(self, format, *args):
-        pass  # Keep Termux logs quiet
+        pass
 
 
 if __name__ == "__main__":

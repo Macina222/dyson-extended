@@ -666,16 +666,19 @@ def evaluate_ventilation(
     }
 
 
-def estimate_ach(pwr: str, fnsp: str, room_volume_m3: float) -> tuple[str, str]:
-    """Estimate Air Changes per Hour (ACH) and full-exchange time from fan speed and room volume."""
+def estimate_ach(pwr: str, fnsp: str, room_volume_m3: float, nmod: str = "") -> tuple[str, str]:
+    """Estimate Air Changes per Hour (ACH) and full-exchange time from fan speed, night mode, and room volume."""
     if str(pwr).upper() != "ON":
         return "0.0 ACH", "Purifier standby (OFF)"
     vol = max(float(room_volume_m3), 1.0)
     fnsp_clean = str(fnsp).strip().upper()
+    night_on = str(nmod).strip().upper() == "ON"
     if fnsp_clean == "AUTO":
+        max_spd = 4 if night_on else 10
         lo = DYSON_PH2_FLOW_M3H[1] / vol
-        hi = DYSON_PH2_FLOW_M3H[10] / vol
-        return f"{lo:.1f}–{hi:.1f} ACH", f"AUTO speed · {vol:.0f} m³ room"
+        hi = DYSON_PH2_FLOW_M3H[max_spd] / vol
+        mode_lbl = "AUTO · Night (max 4)" if night_on else "AUTO speed"
+        return f"{lo:.1f}–{hi:.1f} ACH", f"{mode_lbl} · {vol:.0f} m³ room"
     try:
         speed = int(float(fnsp_clean))
     except ValueError:
@@ -945,34 +948,62 @@ def predict_filter_life(df: pd.DataFrame) -> dict:
         "mode": mode,
     }
 
-def predict_deep_clean(df: pd.DataFrame) -> dict:
-    """Predict when the next deep clean is due based on cltr countdown rate.
+IDLE_CLSC_CODES = {"", "NONE", "OFF", "CLNO", "CLCM", "INV", "NAN"}
 
-    The Dyson PH2 ``cltr`` field counts down hours of active humidification
-    remaining before a deep clean is required.  This function measures how fast
-    the timer ticks down in real (wall-clock) time by looking at the actual
-    misting duty cycle, then extrapolates to an estimated date.
-    """
+
+def predict_deep_clean(df: pd.DataFrame) -> dict:
+    """Predict next deep clean using wath cycle length and detect live 60-min descaling countdown (cdrr/clsc)."""
+    last = df.iloc[-1]
+    clsc_raw = str(last.get("clsc", "")).strip() if pd.notna(last.get("clsc")) else ""
+    clsc_up = clsc_raw.upper()
+    cdrr_num = pd.to_numeric(last.get("cdrr"), errors="coerce") if "cdrr" in df.columns else np.nan
+    cdrr_min = int(cdrr_num) if pd.notna(cdrr_num) else None
+
+    is_active = (clsc_up not in IDLE_CLSC_CODES) or (cdrr_min is not None and 0 < cdrr_min < 60)
+
     cltr_s = (
         pd.to_numeric(df["cltr"], errors="coerce").dropna()
         if "cltr" in df.columns
         else pd.Series(dtype=float)
     )
-    if cltr_s.empty:
+    if cltr_s.empty and not is_active:
         return {"valid": False}
 
-    # Detect resets (cltr jumping up significantly → user did a deep clean)
+    # Determine cycle total from wath (water hardness setting: 1350h soft, 720h med, 360h hard)
+    wath_s = (
+        pd.to_numeric(df["wath"], errors="coerce").dropna()
+        if "wath" in df.columns
+        else pd.Series(dtype=float)
+    )
+    wath_valid = wath_s[wath_s > 0]
+    wath_val = float(wath_valid.iloc[-1]) if not wath_valid.empty else None
+
+    if is_active:
+        rem_min = cdrr_min if (cdrr_min is not None and 0 <= cdrr_min <= 60) else 60
+        pct = min(max((rem_min / 60.0) * 100.0, 0.0), 100.0)
+        finish_ts = df.index[-1] + timedelta(minutes=rem_min)
+        stage_lbl = clsc_raw if clsc_up not in IDLE_CLSC_CODES else "Descaling"
+        cycle_note = f" · {int(cltr_s.iloc[-1])}h cycle" if not cltr_s.empty else ""
+        return {
+            "valid": True,
+            "active": True,
+            "cdrr_min": rem_min,
+            "pct": pct,
+            "finish_time": finish_ts.strftime("%H:%M"),
+            "stage": stage_lbl,
+            "cycle_note": cycle_note,
+            "color": "#38BDF8",
+        }
+
     diffs = cltr_s.diff()
     resets = diffs[diffs > 50].index
     if len(resets) > 0:
         cltr_s = cltr_s.loc[resets[-1]:]
 
     current_h = float(cltr_s.iloc[-1])
+    cycle_total = wath_val if wath_val is not None else max(1350.0, float(cltr_s.max()))
+    cycle_total = max(cycle_total, current_h, 1.0)
 
-    # Determine the deep clean cycle total (max value seen, or Dyson default 1350h)
-    cycle_total = max(1350.0, float(cltr_s.max()))
-
-    # Calculate misting duty cycle to convert cltr hours → wall-clock time
     sub = df.loc[cltr_s.index[0]:]
     span_seconds = (sub.index[-1] - sub.index[0]).total_seconds()
     span_days = max(span_seconds / 86400.0, 1.0 / 24.0)
@@ -993,9 +1024,21 @@ def predict_deep_clean(df: pd.DataFrame) -> dict:
     mist_hours_total = float((dt_hours * mist_mask).sum())
     daily_mist_hours = mist_hours_total / span_days if span_days > 0 else 0.0
 
-    # If we have at least two distinct cltr values, calibrate from observed drop
     levels = sorted(cltr_s.unique(), reverse=True)
-    if len(levels) >= 2:
+    if len(levels) >= 3:
+        first_val = levels[1]
+        last_val = levels[-1]
+        t_start = cltr_s[cltr_s == first_val].index[0]
+        t_end = cltr_s[cltr_s == last_val].index[0]
+        wall_hours = (t_end - t_start).total_seconds() / 3600.0
+        cltr_dropped = first_val - last_val
+        if cltr_dropped > 0 and wall_hours > 0:
+            wall_hours_per_cltr_hour = wall_hours / cltr_dropped
+            mode = f"Calibrated ({cltr_dropped:.0f}h drop)"
+        else:
+            wall_hours_per_cltr_hour = 1.0 / max(daily_mist_hours / 24.0, 0.01)
+            mode = "Duty-cycle estimate"
+    elif len(levels) == 2:
         first_val = levels[0]
         last_val = levels[-1]
         t_start = cltr_s[cltr_s == first_val].index[0]
@@ -1004,35 +1047,33 @@ def predict_deep_clean(df: pd.DataFrame) -> dict:
         cltr_dropped = first_val - last_val
         if cltr_dropped > 0 and wall_hours > 0:
             wall_hours_per_cltr_hour = wall_hours / cltr_dropped
-            mode = f"Calibrated ({cltr_dropped:.0f}h drop over {wall_hours:.0f} wall-h)"
+            mode = f"Calibrated ({cltr_dropped:.0f}h drop)"
         else:
             wall_hours_per_cltr_hour = 1.0 / max(daily_mist_hours / 24.0, 0.01)
             mode = "Duty-cycle estimate"
     elif daily_mist_hours >= 0.5:
-        # Estimate from duty cycle: cltr ticks 1h per 1h of misting
         duty = daily_mist_hours / 24.0
         wall_hours_per_cltr_hour = 1.0 / duty
-        mode = f"Duty-cycle estimate ({daily_mist_hours:.1f}h mist/day)"
+        mode = f"Duty-cycle ({daily_mist_hours:.1f}h/d)"
     else:
-        # Fallback: assume 12h mist/day
         wall_hours_per_cltr_hour = 24.0 / 12.0
-        mode = "Baseline (12h mist/day assumed)"
+        mode = "Baseline (12h/d assumed)"
 
     rem_wall_hours = min(current_h * wall_hours_per_cltr_hour, 24.0 * 3650.0)
     rem_days = rem_wall_hours / 24.0
     est_date = df.index[-1] + timedelta(hours=float(rem_wall_hours))
     pct = min((current_h / cycle_total) * 100.0, 100.0)
 
-    # Color coding
     if rem_days <= 3:
-        color = "#EF4444"  # red
+        color = "#EF4444"
     elif rem_days <= 14:
-        color = "#F59E0B"  # amber
+        color = "#F59E0B"
     else:
-        color = "#2DD4BF"  # teal
+        color = "#2DD4BF"
 
     return {
         "valid": True,
+        "active": False,
         "current_h": current_h,
         "cycle_total": cycle_total,
         "pct": pct,
@@ -2378,17 +2419,58 @@ def render_event_timeline(view: pd.DataFrame):
                     }
                 )
 
+    dc_intervals: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    if "cdrr" in view.columns or "clsc" in view.columns:
+        cdrr_1m = (
+            pd.to_numeric(view["cdrr"], errors="coerce").resample("1min").ffill(limit=3)
+            if "cdrr" in view.columns
+            else pd.Series(np.nan, index=view.resample("1min").asfreq().index)
+        )
+        clsc_1m = (
+            view["clsc"].fillna("").astype(str).str.strip().str.upper().resample("1min").ffill(limit=3)
+            if "clsc" in view.columns
+            else pd.Series("", index=cdrr_1m.index)
+        )
+        dc_active_flag = (~clsc_1m.isin(IDLE_CLSC_CODES)) | (cdrr_1m.notna() & (cdrr_1m > 0) & (cdrr_1m < 60))
+        dc_intervals = _merge_flag_intervals(dc_active_flag, min_len=2, gap_tolerance_min=5)
+
+        for st_ts, en_ts in dc_intervals:
+            dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
+            mid_ts = st_ts + (en_ts - st_ts) / 2
+            stages = [s for s in clsc_1m.loc[st_ts:en_ts].unique() if s not in IDLE_CLSC_CODES]
+            stage_txt = f"<br>Stages: {', '.join(stages)}" if stages else ""
+            events.append(
+                {
+                    "category": "Maintenance",
+                    "type": "Deep Clean Cycle",
+                    "start_ts": st_ts,
+                    "end_ts": en_ts,
+                    "focus_ts": mid_ts,
+                    "duration_min": dur_min,
+                    "color": "#2DD4BF",
+                    "symbol": "star-diamond",
+                    "hover": (
+                        f"<b>Deep Clean Descaling Cycle</b><br>"
+                        f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)"
+                        f"{stage_txt}"
+                    ),
+                }
+            )
+
     if "cltr" in view.columns:
         cltr_s = pd.to_numeric(view["cltr"], errors="coerce").dropna()
         if len(cltr_s) >= 2:
             diffs = cltr_s.diff()
             for ts in diffs[diffs > 50].index:
+                # Skip point marker if already represented by an active cdrr/clsc interval nearby
+                if any(abs((ts - en_ts).total_seconds()) <= 900 for _, en_ts in dc_intervals):
+                    continue
                 prev_h = float(cltr_s.loc[:ts].iloc[-2])
                 new_h = float(cltr_s.loc[ts])
                 events.append(
                     {
                         "category": "Maintenance",
-                        "type": "Deep Clean Completed",
+                        "type": "Deep Clean Cycle",
                         "start_ts": ts,
                         "end_ts": ts,
                         "focus_ts": ts,
@@ -3270,15 +3352,19 @@ def dashboard():
         pwr = fmt_raw(last.get("fpwr"))
         fnsp = fmt_raw(last.get("fnsp"))
         auto_m = fmt_raw(last.get("auto"))
+        nmod_raw = fmt_raw(last.get("nmod"))
+        night_on = str(last.get("nmod", "")).strip().upper() == "ON"
         hume_on = str(last.get("hume", "")).upper() == "HUMD"
         msta_on = str(last.get("msta", "")).upper() == "HUMD"
         haut_on = str(last.get("haut", "")).upper() == "ON"
-        ach_val, ach_sub = estimate_ach(pwr, fnsp, room_vol)
+        ach_val, ach_sub = estimate_ach(pwr, fnsp, room_vol, nmod_raw)
+
+        fan_sub = "Night mode: ON (max 4)" if night_on else ("Night mode: OFF" if nmod_raw != "—" else "1–10 or AUTO")
 
         st_cols = st.columns(5)
         state_cards = [
             ("power", "Power", pwr, f"Auto purify: {auto_m}"),
-            ("fan", "Fan speed", fnsp, "1–10 or AUTO"),
+            ("fan", "Fan speed", fnsp, fan_sub),
             ("pulse", "Air changes", ach_val, ach_sub),
             ("mist", "Humidifier", "ON" if hume_on else "OFF", f"Mist active: {'YES' if msta_on else 'NO'}"),
             (
@@ -3401,7 +3487,28 @@ def dashboard():
 
         with m_col3:
             dc = predict_deep_clean(df)
-            if dc["valid"]:
+            if dc["valid"] and dc.get("active"):
+                dc_ring = circular_gauge_html(dc["pct"], f"{dc['cdrr_min']}m", "left", dc["color"])
+                render_html(
+                    f"""
+                    <div style="background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.45); border-radius:12px; padding:14px 16px; display:flex; align-items:center; gap:16px; min-height:108px;">
+                        {dc_ring}
+                        <div style="flex:1; min-width:0;">
+                            <div style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:700; color:#38BDF8; margin-bottom:3px;">
+                                {svg("clean", 15)} <span>Deep Clean Active</span>
+                            </div>
+                            <div style="font-size:1.05rem; font-weight:700; line-height:1.3;">
+                                Cleaning (~{dc['finish_time']})
+                                <span style="font-size:0.8rem; font-weight:400; opacity:0.75;">({dc['cdrr_min']} min left)</span>
+                            </div>
+                            <div style="font-size:0.72rem; opacity:0.72; margin-top:4px;">
+                                Stage: {dc['stage']}{dc['cycle_note']}
+                            </div>
+                        </div>
+                    </div>
+                    """
+                )
+            elif dc["valid"]:
                 dc_ring = circular_gauge_html(dc["pct"], f"{dc['current_h']:.0f}h", f"{dc['pct']:.0f}%", dc["color"])
                 render_html(
                     f"""
