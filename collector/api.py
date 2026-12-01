@@ -124,7 +124,12 @@ def parse_row(r: dict) -> dict | None:
         "wacd": (r.get("wacd") or "").strip(),
         "nmod": (r.get("nmod") or "").strip(),
         "cdrr": to_float(r.get("cdrr")),
-        "clsc": (r.get("clsc") or "").strip(),
+        "clsc": (r.get("clcr") or r.get("clsc") or "").strip(),  # PH04 reports the stage as clcr
+        "fdir": (r.get("fdir") or "").strip(),
+        "oson": (r.get("oson") or "").strip(),
+        "ancp": (r.get("ancp") or "").strip(),
+        "osal": to_float(r.get("osal")),
+        "osau": to_float(r.get("osau")),
     }
 
 
@@ -157,6 +162,22 @@ def optimal_humidity(temp_c: float, dew_low: float = 7.0, dew_high: float = 12.0
         return round(min(max(val, 30.0), 60.0), 1)
 
     return [rh(dew_low), rh(dew_high)]
+
+
+def oscillation_label(r: dict) -> str | None:
+    """'off', 'breeze', '45°'…'350°' or 'custom 90°' (same wording as app.py's oscillation_text)."""
+    if not r["oson"]:
+        return None
+    if r["oson"].upper() != "ON":
+        return "off"
+    preset = r["ancp"].upper()
+    if preset == "BRZE":
+        return "breeze"
+    if preset.isdigit():
+        return f"{int(preset)}°"
+    if r["osal"] is not None and r["osau"] is not None:
+        return f"custom {abs(r['osau'] - r['osal']):.0f}°"
+    return "on"
 
 
 def build_now_payload() -> dict:
@@ -239,6 +260,8 @@ def build_now_payload() -> dict:
             "deep_clean_minutes_left": int(cdrr_val) if cdrr_val is not None else None,
             "deep_clean_stage": last["clsc"],
             "mist_duty_24h_pct": round(mist_duty * 100.0, 1),
+            "airflow": {"ON": "front", "OFF": "back"}.get(last["fdir"].upper()),
+            "oscillation": oscillation_label(last),
         },
         "collector": read_battery(),
     }
@@ -330,6 +353,7 @@ async function refresh(){
   document.getElementById('state').innerHTML = `
     <div class="lbl" style="font-weight:700;margin-bottom:6px">PURIFIER STATE</div>
     <div class="sub" style="opacity:.9">Power: <b>${s.power}</b> · Fan: <b>${s.fan_speed}</b> · Night: <b>${s.night_mode ? 'ON' : 'OFF'}</b> · Target: <b>${d.climate.target_humidity_pct}%</b></div>
+    <div class="sub" style="opacity:.9">Airflow: <b>${s.airflow ?? '—'}</b> · Oscillation: <b>${s.oscillation ?? '—'}</b></div>
     <div class="sub" style="opacity:.9">Tank: <b>${s.water_tank_ok ? 'OK' : s.water_alert_code}</b> · Filter: <b>${s.filter_life_pct}%</b> · Deep clean: <b>${dcTxt}</b></div>
     ${batTxt(d.collector)}`;
 }

@@ -34,7 +34,7 @@ Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefi
 
 ## Data contract: `env.csv`
 
-`collector/logger.py` defines the schema in `COLS`: `timestamp_utc`, `temp_c`, `humidity_pct`, smoothed `pm25`/`pm10`, `pm25_raw`/`pm10_raw`, `voc`, `nox`, `hcho`, `hcho_raw`, followed by the device-state keys in `STATE_KEYS` (`fpwr fnsp auto hume humt hflr haut rect msta wacd cltr nmod`), stored as raw Dyson MQTT strings.
+`collector/logger.py` defines the schema in `COLS`: `timestamp_utc`, `temp_c`, `humidity_pct`, smoothed `pm25`/`pm10`, `pm25_raw`/`pm10_raw`, `voc`, `nox`, `hcho`, `hcho_raw`, followed by the device-state keys in `STATE_KEYS` (`fpwr fnsp auto hume humt hflr haut rect msta wacd cltr nmod wath cdrr clcr fdir oson osal osau ancp oscs`), stored as raw Dyson MQTT strings. This PH04 reports the deep-clean stage as `clcr` (older code used `clsc`; `load_data` and `api.parse_row` alias it). `fdir` ON = front/cooling jet, OFF = back/diffused; `ancp` is the oscillation preset (`0045`/`0090`/`0180`/`0350`/`CUST`/`BRZE` = Breeze). The logger also dumps the full latest product-state to `~/dyson_state.json` on the phone for discovering further keys.
 
 - When you add a column, append it to `STATE_KEYS`/`COLS`. `migrate_csv_header()` rewrites an existing CSV's header on startup. Older rows, including the sample `data/env.csv`, can lack the newer columns, so consumers must accept missing columns.
 - The "app" values, meaning the numbers shown in the MyDyson app, are derived from raw fields with the same scaling in **both** consumers:

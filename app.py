@@ -395,6 +395,7 @@ ICONS = {
     "bars": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     "calendar": '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
     "clock": '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    "oscillate": '<path d="m18 8 4 4-4 4"/><path d="m6 8-4 4 4 4"/><path d="M2 12h20"/><path d="M12 4v4"/><path d="M12 16v4"/>',
     "wind": '<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>',
     "zap": '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
     "pie": '<path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>',
@@ -621,6 +622,10 @@ def load_data(path: Path, mtime: float) -> pd.DataFrame:
     df["voc_app"] = pd.to_numeric(df["voc"], errors="coerce") / 10.0
     df["nox_app"] = pd.to_numeric(df["nox"], errors="coerce") / 10.0
     df["hcho_app"] = pd.to_numeric(df["hcho_raw"], errors="coerce") / 1000.0
+    # This model reports the deep-clean stage as `clcr`; older code/CSV rows use `clsc`.
+    if "clcr" in df.columns:
+        clcr = df["clcr"].where(df["clcr"].notna() & (df["clcr"].astype(str).str.strip() != ""))
+        df["clsc"] = clcr.combine_first(df["clsc"]) if "clsc" in df.columns else clcr
     return df
 
 
@@ -1794,6 +1799,40 @@ def evaluate_ventilation(
         "reason": f"Indoor air is cleaner ({indoor_pm25:.0f} vs {out_pm25:.0f} µg/m³)",
         "pm25_delta": delta,
     }
+
+
+def airflow_text(last: pd.Series) -> tuple[str, str]:
+    """(value, subtitle) for the airflow-direction card. fdir ON = front jet, OFF = back (diffused)."""
+    raw = str(last.get("fdir", "")).strip().upper() if pd.notna(last.get("fdir")) else ""
+    if raw == "ON":
+        return "Front", "Cooling jet towards you"
+    if raw == "OFF":
+        return "Back", "Diffused, no draught"
+    return "—", "Not reported yet"
+
+
+def oscillation_text(last: pd.Series) -> tuple[str, str]:
+    """(value, subtitle) for the oscillation card from oson / ancp / osal / osau."""
+    def raw(k):
+        v = last.get(k)
+        return str(v).strip().upper() if pd.notna(v) else ""
+
+    oson, preset = raw("oson"), raw("ancp")
+    lo = pd.to_numeric(last.get("osal"), errors="coerce")
+    hi = pd.to_numeric(last.get("osau"), errors="coerce")
+    if not oson:
+        return "—", "Not reported yet"
+    if oson != "ON":
+        return "Off", "Fixed direction"
+    if preset == "BRZE":
+        return "Breeze", "Natural breeze pattern"
+    if preset.isdigit():
+        span = int(preset)
+        mid = f" around {(lo + hi) / 2:.0f}°" if pd.notna(lo) and pd.notna(hi) and lo != hi else ""
+        return f"{span}°", f"Preset sweep{mid}"
+    if pd.notna(lo) and pd.notna(hi):
+        return f"{abs(hi - lo):.0f}°", f"Custom {lo:.0f}°–{hi:.0f}°"
+    return "On", "Oscillating"
 
 
 def estimate_ach(pwr: str, fnsp: str, room_volume_m3: float, nmod: str = "") -> tuple[str, str]:
@@ -3181,7 +3220,8 @@ def detect_timeline_events(view: pd.DataFrame, spike_thresholds: dict[str, float
             else pd.Series(np.nan, index=view.resample("1min").asfreq().index)
         )
         clsc_1m = (
-            view["clsc"].fillna("").astype(str).str.strip().str.upper().resample("1min").ffill(limit=3)
+            # gaps created by the 1-min grid must read as "idle" (""), not NaN → "active"
+            view["clsc"].fillna("").astype(str).str.strip().str.upper().resample("1min").ffill(limit=3).fillna("")
             if "clsc" in view.columns
             else pd.Series("", index=cdrr_1m.index)
         )
@@ -4065,7 +4105,9 @@ def dashboard():
 
         fan_sub = "Night mode: ON (max 4)" if night_on else ("Night mode: OFF" if nmod_raw != "—" else "1–10 or AUTO")
 
-        st_cols = st.columns(5)
+        flow_val, flow_sub = airflow_text(last)
+        osc_val, osc_sub = oscillation_text(last)
+        st_cols = st.columns(7)
         state_cards = [
             ("power", "Power", pwr, f"Auto purify: {auto_m}"),
             ("fan", "Fan speed", fnsp, fan_sub),
@@ -4077,6 +4119,8 @@ def dashboard():
                 f"{fmt_raw(last.get('rect'))}%" if haut_on else f"{fmt_raw(last.get('humt'))}%",
                 "Auto (rect)" if haut_on else "Manual (humt)",
             ),
+            ("wind", "Airflow", flow_val, flow_sub),
+            ("oscillate", "Oscillation", osc_val, osc_sub),
         ]
 
         for col_box, (icon_key, label, val_txt, sub_txt) in zip(st_cols, state_cards):
@@ -4087,8 +4131,8 @@ def dashboard():
                         <div style="display:flex; align-items:center; gap:6px; font-size:0.78rem; opacity:0.72; margin-bottom:4px;">
                             {svg(icon_key, 15)} <span>{label}</span>
                         </div>
-                        <div style="font-size:1.3rem; font-weight:700; line-height:1.25;">{val_txt}</div>
-                        <div style="font-size:0.72rem; opacity:0.55; margin-top:4px;">{sub_txt}</div>
+                        <div style="font-size:1.3rem; font-weight:700; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{val_txt}</div>
+                        <div style="font-size:0.72rem; opacity:0.55; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{html_lib.escape(str(sub_txt))}">{sub_txt}</div>
                     </div>
                     """
                 )

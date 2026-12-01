@@ -39,7 +39,13 @@ cfg = load_cfg()
 serial, root = cfg["serial"], cfg["root"]
 os.makedirs(OUT_DIR, exist_ok=True)
 
-STATE_KEYS = ("fpwr", "fnsp", "auto", "hume", "humt", "hflr", "haut", "rect", "msta", "wacd", "cltr", "nmod")
+STATE_KEYS = ("fpwr", "fnsp", "auto", "hume", "humt", "hflr", "haut", "rect", "msta", "wacd", "cltr", "nmod",
+              # deep clean: water-hardness cycle length, minutes left, stage
+              "wath", "cdrr", "clcr",
+              # airflow direction (ON = front/cooling, OFF = back/diffuse) and oscillation
+              # (oson on/off, osal/osau sweep angles, ancp preset: 0045/0090/0180/0350/CUST/BRZE, oscs state)
+              "fdir", "oson", "osal", "osau", "ancp", "oscs")
+STATE_DUMP = os.path.join(HOME, "dyson_state.json")  # full latest product-state, for discovering keys
 COLS = ["timestamp_utc", "temp_c", "humidity_pct", "pm25", "pm10",
         "pm25_raw", "pm10_raw", "voc", "nox", "hcho", "hcho_raw"] + list(STATE_KEYS)
 state = {}
@@ -61,7 +67,7 @@ def migrate_csv_header():
             mapping = dict(zip(old_header, r))
             w.writerow([mapping.get(c, "") for c in COLS])
     os.replace(tmp, OUT)
-    print(now(), "migrated CSV header to include nmod", flush=True)
+    print(now(), f"migrated CSV header ({len(old_header)} -> {len(COLS)} columns)", flush=True)
 
 migrate_csv_header()
 
@@ -107,6 +113,11 @@ def on_message(cl, ud, msg):
     m = j.get("msg")
     if m == "CURRENT-STATE":
         state.update(j.get("product-state", {}))
+        try:
+            with open(STATE_DUMP, "w") as f:
+                json.dump(state, f, indent=1, sort_keys=True)
+        except OSError:
+            pass
     elif m == "STATE-CHANGE":
         for k, v in j.get("product-state", {}).items():
             state[k] = v[-1] if isinstance(v, list) else v
