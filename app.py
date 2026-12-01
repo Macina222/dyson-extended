@@ -738,6 +738,245 @@ def compute_period_strip(cur_df: pd.DataFrame, prev_df: pd.DataFrame) -> dict:
     }
 
 
+# Weekly report: per-metric threshold rules. Pollutants reuse the WHO/strict limits;
+# humidity counts time outside the healthy HUM_FLOOR–HUM_CEIL band.
+WEEKLY_METRICS = [
+    ("pm25_app", "PM2.5", "µg/m³", 1),
+    ("pm10_app", "PM10", "µg/m³", 1),
+    ("voc_app", "VOC", "idx", 1),
+    ("nox_app", "NO₂", "idx", 1),
+    ("hcho_app", "HCHO", "mg/m³", 3),
+    ("humidity_pct", "Humidity", "%", 0),
+]
+WEEKLY_MAX_GAP_H = 0.25  # gaps longer than 15 min are not counted as time (collector offline)
+
+
+def _weekly_rule(col: str) -> tuple[str, str]:
+    """Return (rule label, short threshold text) for a weekly metric."""
+    if col == "humidity_pct":
+        return f"outside {HUM_FLOOR:.0f}–{HUM_CEIL:.0f}%", f"{HUM_FLOOR:.0f}–{HUM_CEIL:.0f}%"
+    _, limit, label = STRICT_THRESHOLDS[col]
+    return label, f"> {limit:g}"
+
+
+def _weekly_flags(series: pd.Series, col: str) -> pd.Series:
+    """Boolean series: True where the reading breaches the weekly threshold."""
+    if col == "humidity_pct":
+        return (series < HUM_FLOOR) | (series > HUM_CEIL)
+    return series > STRICT_THRESHOLDS[col][1]
+
+
+def _sample_hours(index: pd.DatetimeIndex) -> pd.Series:
+    """Duration (h) each sample represents: time since the previous sample, gaps capped to zero."""
+    dt_h = index.to_series().diff().dt.total_seconds().div(3600.0)
+    dt_h = dt_h.where(dt_h <= WEEKLY_MAX_GAP_H, 0.0).fillna(0.0)
+    return dt_h
+
+
+def compute_weekly_stats(d: pd.DataFrame) -> dict[str, dict]:
+    """Per metric: mean, median, P95, max, hours beyond threshold, share of time, longest episode."""
+    out: dict[str, dict] = {}
+    if d.empty:
+        return out
+    dt_h = _sample_hours(d.index)
+    for col, *_ in WEEKLY_METRICS:
+        if col not in d.columns or not d[col].notna().any():
+            continue
+        s = d[col]
+        valid = s.notna()
+        flags = _weekly_flags(s, col) & valid
+        covered_h = float(dt_h[valid].sum())
+        above_h = float(dt_h[flags].sum())
+
+        # Longest continuous breach: consecutive flagged samples with no gap > WEEKLY_MAX_GAP_H
+        longest_h = 0.0
+        if flags.any():
+            gap_break = d.index.to_series().diff().dt.total_seconds().div(3600.0) > WEEKLY_MAX_GAP_H
+            run_id = ((~flags) | gap_break).cumsum()
+            longest_h = float(dt_h[flags].groupby(run_id[flags]).sum().max())
+
+        vals = s.dropna()
+        out[col] = {
+            "mean": float(vals.mean()),
+            "median": float(vals.median()),
+            "p95": float(vals.quantile(0.95)),
+            "max": float(vals.max()),
+            "above_h": above_h,
+            "above_pct": (above_h / covered_h * 100.0) if covered_h > 0 else None,
+            "longest_h": longest_h,
+        }
+    return out
+
+
+def build_weekly_hours_chart(d: pd.DataFrame) -> go.Figure | None:
+    """Grouped bars: hours beyond threshold per day, one bar per metric."""
+    if d.empty:
+        return None
+    dt_h = _sample_hours(d.index)
+    palette = {
+        "pm25_app": "#F97316",
+        "pm10_app": "#EAB308",
+        "voc_app": "#A78BFA",
+        "nox_app": "#F472B6",
+        "hcho_app": "#38BDF8",
+        "humidity_pct": "#2DD4BF",
+    }
+    fig = go.Figure()
+    any_trace = False
+    for col, name, _, _ in WEEKLY_METRICS:
+        if col not in d.columns or not d[col].notna().any():
+            continue
+        flags = _weekly_flags(d[col], col) & d[col].notna()
+        daily = dt_h.where(flags, 0.0).resample("1D").sum()
+        _, thr_txt = _weekly_rule(col)
+        fig.add_trace(
+            go.Bar(
+                x=[t.strftime("%a %d %b") for t in daily.index],
+                y=daily.values,
+                name=f"{name} ({thr_txt})",
+                marker=dict(color=palette.get(col, "#94A3B8")),
+                hovertemplate=f"<b>%{{x}}</b><br>{name} {thr_txt}: %{{y:.1f}} h<extra></extra>",
+            )
+        )
+        any_trace = True
+    if not any_trace:
+        return None
+    fig.update_yaxes(title_text="hours", gridcolor="rgba(148,163,184,0.12)", zeroline=False, rangemode="tozero")
+    fig.update_xaxes(tickfont=dict(size=11))
+    fig.update_layout(
+        barmode="group",
+        height=300,
+        margin=dict(l=10, r=10, t=30, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(size=11)),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
+    return fig
+
+
+def build_weekly_daily_dist_chart(d: pd.DataFrame, col: str) -> go.Figure | None:
+    """Per-day median, P95 and max for one metric, with its threshold as a reference line."""
+    if d.empty or col not in d.columns or not d[col].notna().any():
+        return None
+    s = d[col].dropna()
+    grp = s.resample("1D")
+    med, p95, mx = grp.median(), grp.quantile(0.95), grp.max()
+    keep = med.notna()
+    med, p95, mx = med[keep], p95[keep], mx[keep]
+    days = [t.strftime("%a %d %b") for t in med.index]
+    name, unit, dec = next((n, u, dc) for c, n, u, dc in WEEKLY_METRICS if c == col)
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            x=days,
+            y=p95.values,
+            name="P95",
+            marker=dict(color="rgba(45,212,191,0.55)", line=dict(color="#2DD4BF", width=1)),
+            hovertemplate=f"<b>%{{x}}</b><br>P95: %{{y:.{dec}f}} {unit}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=days,
+            y=med.values,
+            mode="lines+markers",
+            name="Median",
+            line=dict(color="#E6EDF7", width=2),
+            marker=dict(size=6),
+            hovertemplate=f"<b>%{{x}}</b><br>Median: %{{y:.{dec}f}} {unit}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=days,
+            y=mx.values,
+            mode="markers",
+            name="Max",
+            marker=dict(color="#F8FAFC", size=6, symbol="diamond-open"),
+            hovertemplate=f"<b>%{{x}}</b><br>Max: %{{y:.{dec}f}} {unit}<extra></extra>",
+        )
+    )
+    if col == "humidity_pct":
+        for lvl in (HUM_FLOOR, HUM_CEIL):
+            fig.add_hline(y=lvl, line=dict(color="#F87171", width=1, dash="dash"))
+    else:
+        limit = STRICT_THRESHOLDS[col][1]
+        fig.add_hline(
+            y=limit,
+            line=dict(color="#F87171", width=1, dash="dash"),
+            annotation_text=f"threshold {limit:g}",
+            annotation_position="top left",
+            annotation_font=dict(size=10, color="#F87171"),
+        )
+    fig.update_yaxes(title_text=unit, gridcolor="rgba(148,163,184,0.12)", zeroline=False, rangemode="tozero")
+    fig.update_xaxes(tickfont=dict(size=11))
+    fig.update_layout(
+        height=300,
+        margin=dict(l=10, r=10, t=30, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(size=11)),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)",
+    )
+    return fig
+
+
+def weekly_stats_table_html(cur: dict[str, dict], prev: dict[str, dict]) -> str:
+    """HTML table: one row per metric with distribution stats and hours beyond threshold."""
+    head_cells = ["Metric", "Threshold", "Mean", "Median", "P95", "Max", "Hours beyond", "Share", "Longest episode"]
+    th = "".join(
+        f'<th style="text-align:{"left" if i < 2 else "right"}; padding:8px 10px; font-size:0.72rem; '
+        f'font-weight:600; opacity:0.65; border-bottom:1px solid rgba(255,255,255,0.10); white-space:nowrap;">{h}</th>'
+        for i, h in enumerate(head_cells)
+    )
+    rows = []
+    for col, name, unit, dec in WEEKLY_METRICS:
+        st_c = cur.get(col)
+        if not st_c:
+            continue
+        st_p = prev.get(col) or {}
+        _, thr_txt = _weekly_rule(col)
+
+        def num(v, d=dec):
+            return "—" if v is None or pd.isna(v) else f"{v:.{d}f}"
+
+        p95_pill = delta_pill_html(
+            (st_c["p95"] - st_p["p95"]) if "p95" in st_p else None,
+            "", higher_is_better=None if col == "humidity_pct" else False,
+            suffix="", decimals=dec, fallback_text="—",
+        )
+        hrs_pill = delta_pill_html(
+            (st_c["above_h"] - st_p["above_h"]) if "above_h" in st_p else None,
+            " h", higher_is_better=False, suffix="", fallback_text="—",
+        )
+        above_h = st_c["above_h"]
+        hrs_color = "#F87171" if above_h >= 1.0 else ("#FBBF24" if above_h > 0 else "#4ADE80")
+        share = "—" if st_c["above_pct"] is None else f"{st_c['above_pct']:.1f}%"
+        longest = _format_duration_minutes(st_c["longest_h"] * 60.0) if st_c["longest_h"] > 0 else "—"
+        td = 'style="text-align:right; padding:8px 10px; white-space:nowrap;"'
+        rows.append(
+            f"""<tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
+            <td style="padding:8px 10px; font-weight:700; white-space:nowrap;">{name} <span style="opacity:0.5; font-weight:500; font-size:0.75rem;">{unit}</span></td>
+            <td style="padding:8px 10px; opacity:0.7; font-size:0.8rem; white-space:nowrap;">{thr_txt}</td>
+            <td {td}>{num(st_c['mean'])}</td>
+            <td {td}>{num(st_c['median'])}</td>
+            <td {td}><b>{num(st_c['p95'])}</b><br>{p95_pill}</td>
+            <td {td}>{num(st_c['max'])}</td>
+            <td {td}><b style="color:{hrs_color};">{above_h:.1f} h</b><br>{hrs_pill}</td>
+            <td {td}>{share}</td>
+            <td {td}>{longest}</td>
+            </tr>"""
+        )
+    if not rows:
+        return '<div style="opacity:0.6;">No metric data in this week.</div>'
+    return (
+        '<div style="overflow-x:auto; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); '
+        'border-radius:12px; padding:4px 6px;">'
+        '<table style="width:100%; border-collapse:collapse; font-size:0.88rem; font-variant-numeric:tabular-nums;">'
+        f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
 def build_calendar_heatmap(cur_df: pd.DataFrame) -> go.Figure:
     """Build a Day-of-Week x Week calendar heatmap colored by daily mean PM2.5."""
     days_idx = pd.date_range(cur_df.index.min().normalize(), cur_df.index.max().normalize(), freq="1D")
@@ -2600,7 +2839,9 @@ def dashboard():
     temp_comfort = st.session_state["temp_comfort"]
     dew_comfort = st.session_state["dew_comfort"]
 
-    tab_overview, tab_charts, tab_monthly = st.tabs(["Overview", "Charts & Deep Dive", "Monthly Report"])
+    tab_overview, tab_charts, tab_weekly, tab_monthly = st.tabs(
+        ["Overview", "Charts & Deep Dive", "Weekly Report", "Monthly Report"]
+    )
 
     # ==========================================================================
     # TAB 1: OVERVIEW (RIGHT NOW + CURRENT STATE + 24H QUICK SUMMARY)
@@ -3425,7 +3666,166 @@ def dashboard():
         render_event_timeline(view)
 
     # ==========================================================================
-    # TAB 3: MONTHLY REPORT
+    # TAB 3: WEEKLY REPORT (P95 + HOURS BEYOND THRESHOLD)
+    # ==========================================================================
+    with tab_weekly:
+        naive_idx = df.index.tz_localize(None)
+        avail_weeks = sorted(naive_idx.to_period("W-SUN").unique(), reverse=True)
+
+        def _week_label(p: pd.Period) -> str:
+            s, e = p.start_time, p.end_time
+            return f"Week {s.isocalendar().week} · {s.strftime('%d %b')} – {e.strftime('%d %b %Y')}"
+
+        week_labels = {_week_label(p): p for p in avail_weeks}
+        week_options = ["Last 7 Days"] + list(week_labels)
+
+        w_col1, w_col2 = st.columns([1.6, 2.4], vertical_alignment="center")
+        with w_col1:
+            selected_week = st.selectbox("Report week", options=week_options, index=0, key="weekly_period_select")
+
+        if selected_week == "Last 7 Days":
+            w_end = df.index[-1]
+            w_start = w_end - pd.Timedelta(days=7)
+            wk_df = df[(df.index > w_start) & (df.index <= w_end)]
+            wk_prev_df = df[(df.index > w_start - pd.Timedelta(days=7)) & (df.index <= w_start)]
+        else:
+            wp = week_labels[selected_week]
+            w_start = pd.Timestamp(wp.start_time, tz=TIMEZONE)
+            w_end = pd.Timestamp(wp.end_time, tz=TIMEZONE)
+            wk_df = df[(df.index >= w_start) & (df.index <= w_end)]
+            wk_prev_df = df[
+                (df.index >= w_start - pd.Timedelta(days=7)) & (df.index < w_start)
+            ]
+
+        with w_col2:
+            if not wk_df.empty:
+                cov_h = float(_sample_hours(wk_df.index).sum())
+                st.caption(
+                    f"{wk_df.index[0].strftime('%a %d %b %H:%M')} – {wk_df.index[-1].strftime('%a %d %b %H:%M')}"
+                    f" · {len(wk_df):,} samples · {cov_h:.0f} h of data"
+                    + ("" if len(wk_prev_df) >= 30 else " · no previous week to compare")
+                )
+
+        if wk_df.empty:
+            st.warning("No readings found for the selected week.")
+        else:
+            wk_stats = compute_weekly_stats(wk_df)
+            wk_prev_stats = compute_weekly_stats(wk_prev_df) if len(wk_prev_df) >= 30 else {}
+
+            # --- 1. HEADLINE KPIs ---
+            def _wk_delta(col: str, key: str) -> float | None:
+                if col in wk_stats and col in wk_prev_stats:
+                    return wk_stats[col][key] - wk_prev_stats[col][key]
+                return None
+
+            pm = wk_stats.get("pm25_app")
+            voc = wk_stats.get("voc_app")
+            hum = wk_stats.get("humidity_pct")
+            wk_strip = compute_period_strip(wk_df, wk_prev_df)
+            wk_cards = [
+                (
+                    "PM2.5 P95",
+                    f"{pm['p95']:.1f} µg/m³" if pm else "—",
+                    delta_pill_html(_wk_delta("pm25_app", "p95"), " µg/m³", higher_is_better=False),
+                    f"Mean {pm['mean']:.1f} · median {pm['median']:.1f}" if pm else "",
+                ),
+                (
+                    "PM2.5 > 15 µg/m³",
+                    f"{pm['above_h']:.1f} h" if pm else "—",
+                    delta_pill_html(_wk_delta("pm25_app", "above_h"), " h", higher_is_better=False),
+                    f"Longest: {_format_duration_minutes(pm['longest_h'] * 60)}" if pm and pm["longest_h"] > 0 else "",
+                ),
+                (
+                    "VOC P95",
+                    f"{voc['p95']:.1f} idx" if voc else "—",
+                    delta_pill_html(_wk_delta("voc_app", "p95"), " idx", higher_is_better=False),
+                    f"> 4.0 for {voc['above_h']:.1f} h" if voc else "",
+                ),
+                (
+                    f"Humidity outside {HUM_FLOOR:.0f}–{HUM_CEIL:.0f}%",
+                    f"{hum['above_h']:.1f} h" if hum else "—",
+                    delta_pill_html(_wk_delta("humidity_pct", "above_h"), " h", higher_is_better=False),
+                    f"Median {hum['median']:.0f}% · P95 {hum['p95']:.0f}%" if hum else "",
+                ),
+                (
+                    "Purifier runtime",
+                    f"{wk_strip['active_h']:.0f} h" if wk_strip["active_h"] is not None else "—",
+                    delta_pill_html(wk_strip["active_delta"], " h", higher_is_better=None),
+                    f"Mist active: {wk_strip['mist_h']:.1f} h" if wk_strip["mist_h"] is not None else "",
+                ),
+            ]
+            for col_box, (k_title, k_val, k_pill, k_extra) in zip(st.columns(5), wk_cards):
+                with col_box:
+                    render_html(kpi_pill_card_html(k_title, k_val, k_pill, k_extra))
+
+            st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+
+            # --- 2. DISTRIBUTION + THRESHOLD TABLE ---
+            st.subheader(":material/table_chart: Percentiles & time beyond threshold")
+            st.caption(
+                "P95 = the level 95% of readings stay below — how bad the worse moments get, without one-off sensor blips. "
+                "Hours beyond = time above the WHO / strict limit (humidity: outside the healthy band). "
+                "Gaps over 15 min (collector offline) are not counted. Deltas compare with the previous 7 days."
+            )
+            render_html(weekly_stats_table_html(wk_stats, wk_prev_stats))
+
+            st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+
+            # --- 3. DAILY CHARTS ---
+            wc_l, wc_r = st.columns([1.15, 1.0])
+            with wc_l:
+                st.subheader(":material/timer: Hours beyond threshold per day")
+                hrs_fig = build_weekly_hours_chart(wk_df)
+                if hrs_fig is not None:
+                    st.plotly_chart(hrs_fig, use_container_width=True, config={"displayModeBar": False})
+                else:
+                    st.info("No metric data for this week.")
+            with wc_r:
+                dd_h1, dd_h2 = st.columns([1.5, 1.0], vertical_alignment="center")
+                dd_h1.subheader(":material/stacked_bar_chart: Daily P95 vs median")
+                dist_options = [c for c, *_ in WEEKLY_METRICS if c in wk_stats]
+                dist_col = dd_h2.selectbox(
+                    "Metric",
+                    options=dist_options,
+                    format_func=lambda c: next(n for cc, n, *_ in WEEKLY_METRICS if cc == c),
+                    label_visibility="collapsed",
+                    key="weekly_dist_metric",
+                )
+                dist_fig = build_weekly_daily_dist_chart(wk_df, dist_col) if dist_col else None
+                if dist_fig is not None:
+                    st.plotly_chart(dist_fig, use_container_width=True, config={"displayModeBar": False})
+
+            # --- 4. EXPORT ---
+            export_rows = []
+            for col, name, unit, _ in WEEKLY_METRICS:
+                if col not in wk_stats:
+                    continue
+                s_ = wk_stats[col]
+                export_rows.append(
+                    {
+                        "metric": name,
+                        "unit": unit,
+                        "threshold": _weekly_rule(col)[1],
+                        "mean": round(s_["mean"], 3),
+                        "median": round(s_["median"], 3),
+                        "p95": round(s_["p95"], 3),
+                        "max": round(s_["max"], 3),
+                        "hours_beyond": round(s_["above_h"], 2),
+                        "share_pct": round(s_["above_pct"], 2) if s_["above_pct"] is not None else None,
+                        "longest_episode_h": round(s_["longest_h"], 2),
+                    }
+                )
+            wk_slug = "last_7_days" if selected_week == "Last 7 Days" else w_start.strftime("%G-W%V")
+            st.download_button(
+                "Download weekly stats (CSV)",
+                data=pd.DataFrame(export_rows).to_csv(index=False).encode("utf-8"),
+                file_name=f"dyson_weekly_{wk_slug}.csv",
+                mime="text/csv",
+                key="weekly_csv_dl",
+            )
+
+    # ==========================================================================
+    # TAB 4: MONTHLY REPORT
     # ==========================================================================
     with tab_monthly:
         avail_periods = sorted(
