@@ -350,6 +350,70 @@ def current_settings() -> dict:
     return out
 
 
+# User-noted events for the Event timeline (desktop only, next to settings.json)
+EVENTS_FILE = SETTINGS_FILE.with_name("events.json")
+USER_EVENT_TYPES = {
+    # key: (label, color)
+    "cooking": ("Cooking", "#F97316"),
+    "cleaning": ("Cleaning / vacuuming", "#A78BFA"),
+    "window": ("Window opened", "#22D3EE"),
+    "candles": ("Candles / incense", "#FBBF24"),
+    "refill": ("Refilled water tank", "#38BDF8"),
+    "tank_empty": ("Water tank ran empty", "#EF4444"),
+    "other": ("Other", "#94A3B8"),
+}
+NOTES_CATEGORY = "My notes"
+
+
+def load_user_events() -> list[dict]:
+    try:
+        data = json.loads(EVENTS_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    out = []
+    for e in data if isinstance(data, list) else []:
+        try:
+            ts = pd.Timestamp(e["ts"])
+            ts = ts.tz_localize(TIMEZONE) if ts.tzinfo is None else ts.tz_convert(TIMEZONE)
+        except (KeyError, ValueError, TypeError):
+            continue
+        if e.get("type") in USER_EVENT_TYPES:
+            out.append({"id": str(e.get("id", "")), "ts": ts, "type": e["type"], "note": str(e.get("note", ""))})
+    return sorted(out, key=lambda e: e["ts"])
+
+
+def save_user_events(events: list[dict]) -> None:
+    EVENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    payload = [{"id": e["id"], "ts": e["ts"].isoformat(), "type": e["type"], "note": e["note"]} for e in events]
+    tmp = EVENTS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=1, ensure_ascii=False))
+    tmp.replace(EVENTS_FILE)
+
+
+def user_event_times(kind: str) -> list[pd.Timestamp]:
+    return [e["ts"] for e in load_user_events() if e["type"] == kind]
+
+
+def add_user_event_cb() -> None:
+    ss = st.session_state
+    ts = pd.Timestamp.combine(ss["ue_date"], ss["ue_time"]).tz_localize(TIMEZONE, nonexistent="shift_forward", ambiguous=False)
+    events = load_user_events()
+    events.append({"id": hashlib.sha1(f"{ts}{ss['ue_type']}{len(events)}".encode()).hexdigest()[:10],
+                   "ts": ts, "type": ss["ue_type"], "note": ss.get("ue_note", "").strip()})
+    try:
+        save_user_events(sorted(events, key=lambda e: e["ts"]))
+        ss["ue_msg"] = f"Added: {USER_EVENT_TYPES[ss['ue_type']][0]} at {ts:%d %b %H:%M}"
+    except OSError as exc:
+        ss["ue_msg"] = f"Could not save: {exc}"
+    ss["ue_note"] = ""
+    now = pd.Timestamp.now(tz=TIMEZONE)
+    ss["ue_date"], ss["ue_time"] = now.date(), now.time().replace(second=0, microsecond=0)
+
+
+def delete_user_event_cb(event_id: str) -> None:
+    save_user_events([e for e in load_user_events() if e["id"] != event_id])
+
+
 def reset_settings_cb() -> None:
     # The API key is deliberately kept: reset only touches settings.json values.
     for k, v in DEFAULT_SETTINGS.items():
@@ -622,6 +686,13 @@ def load_data(path: Path, mtime: float) -> pd.DataFrame:
     df["voc_app"] = pd.to_numeric(df["voc"], errors="coerce") / 10.0
     df["nox_app"] = pd.to_numeric(df["nox"], errors="coerce") / 10.0
     df["hcho_app"] = pd.to_numeric(df["hcho_raw"], errors="coerce") / 1000.0
+    # This model never sets `wacd`; an empty / removed tank arrives as a CURRENT-FAULTS warning
+    # (logged in `faults` as "tnke=FAIL" / "tnkp=FAIL"). Fold it into `wacd` so every
+    # NONE→alert→NONE consumer (alerts, tank prediction, refill counts, timeline) sees it.
+    if "faults" in df.columns and "wacd" in df.columns:
+        f = df["faults"].fillna("").astype(str)
+        df.loc[f.str.contains(r"(?:^|;)tnkp=", regex=True), "wacd"] = "TNKP"
+        df.loc[f.str.contains(r"(?:^|;)tnke=", regex=True), "wacd"] = "TNKE"
     # This model reports the deep-clean stage as `clcr`; older code/CSV rows use `clsc`.
     if "clcr" in df.columns:
         clcr = df["clcr"].where(df["clcr"].notna() & (df["clcr"].astype(str).str.strip() != ""))
@@ -2269,13 +2340,30 @@ def predict_water_tank(df: pd.DataFrame) -> dict:
         valid_w = w_s[w_s != ""]
         if not valid_w.empty:
             is_alert = valid_w != "NONE"
+            # Refill = any alert clearing (TNKE empty or TNKP tank taken out → back to NONE).
             refill_times = list(valid_w[(~is_alert) & (is_alert.shift(1, fill_value=False))].index)
-            empty_times = list(valid_w[is_alert & (~is_alert.shift(1, fill_value=False))].index)
+            # Empty = only a real "tank empty" (taking the tank out to top it up is not an empty tank).
+            is_empty_code = is_alert & (valid_w != "TNKP")
+            empty_times = list(valid_w[is_empty_code & (~is_empty_code.shift(1, fill_value=False))].index)
+
+    # Timeline notes ("Refilled water tank" / "Water tank ran empty") fill in what the sensor missed;
+    # a note within 30 min of a detected transition is the same event.
+    def _merge(auto: list, manual: list) -> list:
+        out = list(auto)
+        for m in manual:
+            if df.index[0] <= m <= df.index[-1] and all(abs(m - a) > pd.Timedelta(minutes=30) for a in out):
+                out.append(m)
+        return sorted(out)
+
+    refill_times = _merge(refill_times, user_event_times("refill"))
+    empty_times = _merge(empty_times, user_event_times("tank_empty"))
 
     calibrated_hours = []
-    for r_ts in refill_times:
+    for i, r_ts in enumerate(refill_times):
+        next_refill = refill_times[i + 1] if i + 1 < len(refill_times) else None
         later_empties = [e_ts for e_ts in empty_times if e_ts > r_ts]
-        if later_empties:
+        # A full cycle only: the next empty must come before any further refill / top-up.
+        if later_empties and (next_refill is None or later_empties[0] < next_refill):
             seg = df.loc[r_ts : later_empties[0]]
             dt_seg = seg.index.to_series().diff().dt.total_seconds().div(3600.0).clip(upper=0.25).fillna(0.0)
             if "msta" in seg.columns:
@@ -2313,12 +2401,12 @@ def predict_water_tank(df: pd.DataFrame) -> dict:
 
     if is_empty:
         return {
-            "status": f"Alert ({wacd_val})",
+            "status": {"TNKE": "Tank empty", "TNKP": "Tank removed"}.get(wacd_val, f"Alert ({wacd_val})"),
             "color": "#EF4444",
             "pct": 0.0,
             "ring_main": "0%",
-            "ring_sub": "empty",
-            "headline": "Refill tank now",
+            "ring_sub": "out" if wacd_val == "TNKP" else "empty",
+            "headline": "Put the tank back" if wacd_val == "TNKP" else "Refill tank now",
             "subline": f"{used_mist_h:.1f}h mist logged this cycle",
         }
 
@@ -3128,26 +3216,35 @@ def detect_timeline_events(view: pd.DataFrame, spike_thresholds: dict[str, float
             else:
                 voc_only_flag = voc_rise >= 1.5
 
+            # Aerosol / chemical bursts are merged into the "VOC Spike" lane instead of a lane of their own:
+            # they almost always coincide with a threshold spike, which then just gets the likely source.
+            voc_spikes = [e for e in events if e["type"] == "VOC Spike"]
+            tol = pd.Timedelta(minutes=5)
             for st_ts, en_ts in _merge_flag_intervals(voc_only_flag, min_len=2, gap_tolerance_min=6):
                 seg_v = m1["voc_app"].loc[st_ts:en_ts].dropna()
                 peak_ts = seg_v.idxmax() if not seg_v.empty else st_ts
                 dur_min = int(round((en_ts - st_ts).total_seconds() / 60)) + 1
-                hover = (
-                    f"<b>Aerosol / Chemical VOC Burst</b><br>"
-                    f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
-                    f"Peak VOC: {float(seg_v.max()):.1f} idx (PM2.5 unchanged)"
-                )
+                overlap = [e for e in voc_spikes if st_ts <= e["end_ts"] + tol and en_ts >= e["start_ts"] - tol]
+                if overlap:
+                    for e in overlap:
+                        if "Likely source" not in e["hover"]:
+                            e["hover"] += "<br>Likely source: <b>aerosol / chemical</b> (sudden rise, PM2.5 flat)"
+                    continue
                 events.append(
                     {
-                        "category": "Home Activity",
-                        "type": "Aerosol / VOC Burst",
+                        "category": "Pollution Spikes",
+                        "type": "VOC Spike",
                         "start_ts": st_ts,
                         "end_ts": en_ts,
                         "focus_ts": peak_ts,
                         "duration_min": dur_min,
-                        "color": "#FBBF24",
-                        "symbol": "hexagon",
-                        "hover": hover,
+                        "color": POLLUTANT_COLORS["voc_app"],
+                        "symbol": "circle-open",
+                        "hover": (
+                            f"<b>Sudden VOC rise</b> (below the alert threshold)<br>"
+                            f"Time: {st_ts.strftime('%d %b %H:%M')} → {en_ts.strftime('%H:%M')} ({dur_min} min)<br>"
+                            f"Peak VOC: {float(seg_v.max()):.1f} idx · likely aerosol / chemical (PM2.5 flat)"
+                        ),
                     }
                 )
 
@@ -3286,30 +3383,66 @@ def render_event_timeline(view: pd.DataFrame, thresholds: dict[str, float]):
     section_header("timeline", "Event timeline", f"Alert thresholds: {thr_txt} · edit in Settings")
 
     all_events = detect_timeline_events(view, thresholds)
+    user_events = load_user_events()
+    v_lo, v_hi = view.index.min(), view.index.max()
+    for ue in user_events:
+        if not (v_lo <= ue["ts"] <= v_hi):
+            continue
+        label, color = USER_EVENT_TYPES[ue["type"]]
+        note_html = f"<br><i>{html_lib.escape(ue['note'])}</i>" if ue["note"] else ""
+        all_events.append(
+            {
+                "category": NOTES_CATEGORY,
+                "type": f"{label} · noted",
+                "start_ts": ue["ts"],
+                "end_ts": ue["ts"],
+                "focus_ts": ue["ts"],
+                "duration_min": 0,
+                "color": color,
+                "symbol": "star",
+                "hover": f"<b>{label}</b> (your note)<br>{ue['ts']:%d %b %H:%M}{note_html}",
+            }
+        )
 
-    f_col1, f_col2 = st.columns([2.2, 1.8], vertical_alignment="center")
+    f_col1, f_col_add, f_col2 = st.columns([2.0, 0.75, 1.45], vertical_alignment="center")
     with f_col1:
         active_cats = st.multiselect(
             "Event layers",
-            options=["Pollution Spikes", "Home Activity", "Maintenance"],
-            default=["Pollution Spikes", "Home Activity", "Maintenance"],
+            options=[NOTES_CATEGORY, "Pollution Spikes", "Home Activity", "Maintenance"],
+            default=[NOTES_CATEGORY, "Pollution Spikes", "Home Activity", "Maintenance"],
             label_visibility="collapsed",
         )
+    with f_col_add:
+        with st.popover(":material/add: Add event", use_container_width=True):
+            ss = st.session_state
+            if "ue_date" not in ss:
+                now = pd.Timestamp.now(tz=TIMEZONE)
+                ss["ue_date"], ss["ue_time"] = now.date(), now.time().replace(second=0, microsecond=0)
+            st.selectbox("What happened", list(USER_EVENT_TYPES), format_func=lambda k: USER_EVENT_TYPES[k][0], key="ue_type")
+            d_c, t_c = st.columns(2)
+            d_c.date_input("Date", key="ue_date")
+            t_c.time_input("Time", key="ue_time", step=60)
+            st.text_input("Note (optional)", key="ue_note", placeholder="e.g. fried fish, oven 200 °C")
+            st.button("Add to timeline", type="primary", use_container_width=True, on_click=add_user_event_cb)
+            st.caption("“Refilled water tank” starts a new tank cycle and helps calibrate the Water Tank estimate.")
+    if st.session_state.get("ue_msg"):
+        st.toast(st.session_state.pop("ue_msg"), icon=":material/bookmark_added:")
     with f_col2:
+        n_notes = sum(1 for e in all_events if e["category"] == NOTES_CATEGORY)
         n_spikes = sum(1 for e in all_events if e["category"] == "Pollution Spikes")
         n_home = sum(1 for e in all_events if e["category"] == "Home Activity")
         n_maint = sum(1 for e in all_events if e["category"] == "Maintenance")
         render_html(
             f"""
             <div style="text-align:right; font-size:0.78rem; opacity:0.72;">
-                Detected: <b>{n_spikes}</b> spikes · <b>{n_home}</b> home · <b>{n_maint}</b> maintenance
+                <b>{n_notes}</b> noted · Detected: <b>{n_spikes}</b> spikes · <b>{n_home}</b> home · <b>{n_maint}</b> maintenance
             </div>
             """
         )
 
     filtered = [e for e in all_events if e["category"] in active_cats]
 
-    cat_order = {"Pollution Spikes": 0, "Home Activity": 1, "Maintenance": 2}
+    cat_order = {NOTES_CATEGORY: -1, "Pollution Spikes": 0, "Home Activity": 1, "Maintenance": 2}
     type_counts: dict[str, int] = {}
     type_meta: dict[str, dict] = {}
     for ev in filtered:
@@ -3352,7 +3485,7 @@ def render_event_timeline(view: pd.DataFrame, thresholds: dict[str, float]):
                 )
             )
 
-    for cat in ("Pollution Spikes", "Home Activity", "Maintenance"):
+    for cat in (NOTES_CATEGORY, "Pollution Spikes", "Home Activity", "Maintenance"):
         cat_evs = [e for e in filtered if e["category"] == cat]
         if not cat_evs:
             continue
@@ -3422,6 +3555,18 @@ def render_event_timeline(view: pd.DataFrame, thresholds: dict[str, float]):
     if not filtered:
         st.info("No events detected in the selected date range.")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+    if user_events:
+        with st.expander(f"Your notes ({len(user_events)})"):
+            for ue in reversed(user_events[-30:]):
+                label, color = USER_EVENT_TYPES[ue["type"]]
+                n_l, n_r = st.columns([6.0, 1.0], vertical_alignment="center")
+                n_l.markdown(
+                    f"<span style='color:{color};'>★</span> **{ue['ts']:%a %d %b %H:%M}** · {label}"
+                    + (f" — <i>{html_lib.escape(ue['note'])}</i>" if ue["note"] else ""),
+                    unsafe_allow_html=True,
+                )
+                n_r.button("Delete", key=f"ue_del_{ue['id']}", on_click=delete_user_event_cb, args=(ue["id"],))
 
 
 def detect_spikes(view: pd.DataFrame, col: str, threshold: float) -> pd.DataFrame:
@@ -3582,7 +3727,7 @@ def render_notifications_settings() -> None:
             hours,
             key="cfg_notify_quiet_end",
             format_func=lambda h: f"{h:02d}:00",
-            help="No notifications in this window (same hours = never quiet). Collector power alerts still come through.",
+            help="No notifications in this window (same hours = never quiet). Empty water tank, thunderstorm and collector power alerts still come through.",
         )
 
         groups: dict[str, list] = {}

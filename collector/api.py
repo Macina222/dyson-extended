@@ -84,6 +84,16 @@ def find_csv() -> Path:
     raise FileNotFoundError(f"env.csv not found in {[str(c) for c in CANDIDATES]}")
 
 
+def effective_wacd(r: dict) -> str:
+    """This model never sets wacd; tank empty/removed arrives as CURRENT-FAULTS warnings (same rule as app.py load_data)."""
+    faults = ";" + (r.get("faults") or "")
+    if ";tnke=" in faults:
+        return "TNKE"
+    if ";tnkp=" in faults:
+        return "TNKP"
+    return (r.get("wacd") or "").strip()
+
+
 def to_float(val):
     try:
         if val is None or str(val).strip() == "":
@@ -121,7 +131,8 @@ def parse_row(r: dict) -> dict | None:
         "hflr": to_float(r.get("hflr")),
         "cltr": to_float(r.get("cltr")),
         "wath": to_float(r.get("wath")),
-        "wacd": (r.get("wacd") or "").strip(),
+        "wacd": effective_wacd(r),
+        "faults": (r.get("faults") or "").strip(),
         "nmod": (r.get("nmod") or "").strip(),
         "cdrr": to_float(r.get("cdrr")),
         "clsc": (r.get("clcr") or r.get("clsc") or "").strip(),  # PH04 reports the stage as clcr

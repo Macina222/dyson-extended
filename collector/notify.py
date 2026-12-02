@@ -55,7 +55,7 @@ DEFAULT_CONFIG = {
 }
 
 # Alerts that may break through quiet hours.
-QUIET_BYPASS = {"collector_power", "forecast_storm"}
+QUIET_BYPASS = {"collector_power", "forecast_storm", "water_tank"}
 
 SUSTAIN_MIN = 10      # pollutant must stay above the threshold this long to alert
 CLEAR_MIN = 15        # ...and below CLEAR_RATIO × threshold this long to re-arm
@@ -338,21 +338,29 @@ def rule_pollutant(key: str, rows: list[dict], now: datetime, cfg: dict) -> dict
     }
 
 
+TANK_EMPTY_MIN = 2      # TNKE (empty) for this many rows → alert
+TANK_REMOVED_MIN = 15   # TNKP (removed) only after this long — taking it out to refill is normal
+
+
 def rule_water_tank(rows: list[dict], now: datetime, cfg: dict) -> dict | None:
-    recent = rows[-3:]
-    if len(recent) < 3:
+    """Empty or forgotten tank. `wacd` already folds in the CURRENT-FAULTS tnke/tnkp warnings (api.effective_wacd)."""
+    recent = [r["wacd"].upper() for r in rows[-TANK_REMOVED_MIN:]]
+    if len(recent) < TANK_EMPTY_MIN or any(c in ("", "NAN") for c in recent[-TANK_EMPTY_MIN:]):
         return None
-    codes = [r["wacd"].upper() for r in recent]
-    if any(c in ("", "NAN") for c in codes):
-        return None
+    empty = all(c not in ("NONE", "TNKP") for c in recent[-TANK_EMPTY_MIN:])
+    removed = len(recent) >= TANK_REMOVED_MIN and all(c == "TNKP" for c in recent)
     return {
-        "firing": all(c != "NONE" for c in codes),
-        "clear": all(c == "NONE" for c in codes),
-        "title": "Water tank empty",
-        "message": f"Refill the humidifier tank (alert code {codes[-1]}).",
+        "firing": empty or removed,
+        "clear": all(c == "NONE" for c in recent[-3:]),
+        "title": "Water tank still out" if removed and not empty else "Water tank empty",
+        "message": (
+            f"The tank has been out for {TANK_REMOVED_MIN}+ min — put it back to resume humidifying."
+            if removed and not empty
+            else "The humidifier stopped misting — refill the tank."
+        ),
         "priority": 4,
         "tags": ["droplet"],
-        "recovery": "Water tank refilled",
+        "recovery": "Water tank OK again",
     }
 
 
