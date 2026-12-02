@@ -1602,6 +1602,148 @@ def build_weekly_daily_dist_chart(d: pd.DataFrame, col: str) -> go.Figure | None
     return fig
 
 
+def weekly_distribution_html(cur: dict[str, dict], prev: dict[str, dict]) -> str:
+    """One range strip per metric (own scale): median→P95 bar, max whisker, threshold, last week's P95,
+    plus P95 and hours-beyond figures. Replaces the dense percentile table as the primary view."""
+    GOOD, WARN, BAD = "#4ADE80", "#FBBF24", "#F87171"
+    h_lo, h_hi = hum_band()
+    rows = []
+    for col, name, unit, dec in WEEKLY_METRICS:
+        st_c = cur.get(col)
+        if not st_c:
+            continue
+        st_p = prev.get(col) or {}
+        is_hum = col == "humidity_pct"
+        thr = None if is_hum else alert_thresholds()[col]
+
+        # Scale: humidity on a fixed 20–80 % track; pollutants from 0 to comfortably past max/threshold.
+        if is_hum:
+            lo, hi = 20.0, 80.0
+        else:
+            lo = 0.0
+            hi = max(st_c["max"], thr * 1.6, st_p.get("p95", 0.0)) * 1.06
+        pos = lambda v: min(max((v - lo) / (hi - lo) * 100.0, 0.0), 100.0)  # noqa: E731
+
+        med, p95, vmax = st_c["median"], st_c["p95"], st_c["max"]
+        if is_hum:
+            bar_ok = h_lo <= med and p95 <= h_hi
+            zone = (
+                f'<div style="position:absolute; top:0; bottom:0; left:{pos(h_lo):.1f}%; width:{pos(h_hi) - pos(h_lo):.1f}%; '
+                f'background:rgba(74,222,128,0.16);"></div>'
+            )
+            limit_marks = [(h_lo, f"{h_lo:.0f}%"), (h_hi, f"{h_hi:.0f}%")]
+            limit_col = GOOD
+            thr_lbl = f"healthy {h_lo:.0f}–{h_hi:.0f}%"
+        else:
+            bar_ok = p95 <= thr
+            zone = (
+                f'<div style="position:absolute; top:0; bottom:0; left:{pos(thr):.1f}%; right:0; background:rgba(248,113,113,0.20);"></div>'
+            )
+            limit_marks = [(thr, f"{thr:g}")]
+            limit_col = BAD
+            thr_lbl = f"limit &gt; {thr:g}"
+        bar_col = GOOD if bar_ok else WARN
+        fmt = lambda v: f"{v:.{dec}f}"  # noqa: E731
+
+        # Limit lines sit above the track (not clipped by it), each with its value.
+        limit_lines = "".join(
+            f'<div style="position:absolute; top:3px; height:20px; left:{pos(v):.1f}%; border-left:1.5px dashed {limit_col};"></div>'
+            f'<div style="position:absolute; top:-9px; left:{pos(v):.1f}%; transform:translateX(-50%); font-size:0.6rem; '
+            f'font-weight:700; color:{limit_col};">{lbl}</div>'
+            for v, lbl in limit_marks
+        )
+        prev_mark = ""
+        if "p95" in st_p:
+            prev_mark = (
+                f'<div title="Last week P95: {fmt(st_p["p95"])}" style="position:absolute; top:50%; left:{pos(st_p["p95"]):.1f}%; '
+                f'width:9px; height:9px; transform:translate(-50%,-50%) rotate(45deg); border:1.5px solid #CBD5E1; background:#0B1220;"></div>'
+            )
+        track = f"""
+        <div style="position:relative; height:26px; margin:10px 6px 0;">
+            <div style="position:absolute; top:9px; height:8px; left:0; right:0; border-radius:4px; background:rgba(148,163,184,0.10); overflow:hidden;">{zone}</div>
+            <div style="position:absolute; top:12px; height:2px; left:{pos(med):.1f}%; width:{max(pos(vmax) - pos(med), 0):.1f}%; background:#94A3B8; opacity:0.55;"></div>
+            <div style="position:absolute; top:7px; height:12px; width:2px; left:{pos(vmax):.1f}%; background:#94A3B8;"></div>
+            <div style="position:absolute; top:8px; height:10px; left:{pos(med):.1f}%; width:{max(pos(p95) - pos(med), 1.2):.1f}%;
+                        border-radius:4px; background:{bar_col}; box-shadow:0 0 0 2px #0B1220;"></div>
+            <div style="position:absolute; top:13px; left:{pos(med):.1f}%; width:8px; height:8px; transform:translate(-50%,-50%);
+                        border-radius:50%; background:#E6EDF7; box-shadow:0 0 0 2px #0B1220;"></div>
+            {limit_lines}
+            {prev_mark}
+        </div>
+        <div style="position:relative; height:12px; margin:0 6px; font-size:0.62rem; opacity:0.5;">
+            <span style="position:absolute; left:0;">{fmt(lo) if not is_hum else "20%"}</span>
+            <span style="position:absolute; right:0;">{fmt(hi) if not is_hum else "80%"}</span>
+        </div>"""
+
+        # P95 figure + delta
+        p95_pill = (
+            delta_pill_html(p95 - st_p["p95"], "", higher_is_better=None if is_hum else False, suffix="", decimals=dec)
+            if "p95" in st_p
+            else info_tag_html("no prior week")
+        )
+        # Hours beyond threshold
+        above_h, share = st_c["above_h"], st_c["above_pct"]
+        hrs_col = BAD if above_h >= 1.0 else (WARN if above_h > 0 else GOOD)
+        share_w = min(share or 0.0, 100.0)
+        hrs_pill = (
+            delta_pill_html(above_h - st_p["above_h"], " h", higher_is_better=False, suffix="")
+            if "above_h" in st_p
+            else ""
+        )
+        longest = (
+            f"longest {_format_duration_minutes(st_c['longest_h'] * 60.0)}" if st_c["longest_h"] > 0 else "never crossed"
+        )
+        tip = html_lib.escape(
+            f"{name}: mean {fmt(st_c['mean'])} · median {fmt(med)} · P95 {fmt(p95)} · max {fmt(vmax)} {unit}"
+            + (f" · last week P95 {fmt(st_p['p95'])}" if "p95" in st_p else "")
+        )
+        rows.append(
+            f"""
+            <div title="{tip}" style="display:grid; grid-template-columns:150px minmax(180px,1fr) 128px 190px; gap:14px; align-items:center;
+                        padding:10px 4px; border-bottom:1px solid rgba(148,163,184,0.10);">
+                <div>
+                    <div style="font-weight:700; font-size:0.9rem;">{name} <span style="opacity:0.5; font-weight:500; font-size:0.72rem;">{unit}</span></div>
+                    <div style="font-size:0.7rem; opacity:0.6;">{thr_lbl}</div>
+                </div>
+                <div>{track}</div>
+                <div>
+                    <div style="font-size:0.66rem; opacity:0.55; text-transform:uppercase; letter-spacing:0.05em;">P95</div>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                        <span style="font-size:1.1rem; font-weight:800;">{fmt(p95)}</span>{p95_pill}
+                    </div>
+                </div>
+                <div>
+                    <div style="display:flex; align-items:baseline; gap:6px;">
+                        <span style="font-size:1.0rem; font-weight:800; color:{hrs_col};">{above_h:.1f} h</span>
+                        <span style="font-size:0.7rem; opacity:0.6;">{'outside band' if is_hum else 'above'}{f' · {share:.0f}%' if share else ''}</span>
+                        {hrs_pill}
+                    </div>
+                    <div style="height:5px; border-radius:999px; background:rgba(148,163,184,0.14); margin:4px 0 3px; overflow:hidden;">
+                        <div style="width:{share_w:.1f}%; min-width:{2 if above_h > 0 else 0}px; height:100%; background:{hrs_col};"></div>
+                    </div>
+                    <div style="font-size:0.66rem; opacity:0.55;">{longest}</div>
+                </div>
+            </div>"""
+        )
+    if not rows:
+        return '<div style="opacity:0.6;">No metric data in this week.</div>'
+
+    key = lambda swatch, txt: f'<span style="display:inline-flex; align-items:center; gap:6px; margin-right:16px;">{swatch}{txt}</span>'  # noqa: E731
+    legend = (
+        key(f'<span style="width:22px; height:9px; border-radius:4px; background:{GOOD};"></span>', "median → P95 (green: within limit, amber: P95 over it)")
+        + key('<span style="width:8px; height:8px; border-radius:50%; background:#E6EDF7;"></span>', "median")
+        + key('<span style="width:2px; height:11px; background:#94A3B8;"></span>', "max")
+        + key(f'<span style="width:0; height:11px; border-left:1.5px dashed {BAD};"></span>', "limit")
+        + key('<span style="width:8px; height:8px; transform:rotate(45deg); border:1.5px solid #CBD5E1;"></span>', "last week's P95")
+    )
+    return (
+        '<div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:10px 16px 6px;">'
+        f'<div style="font-size:0.72rem; opacity:0.7; padding:2px 4px 8px; display:flex; flex-wrap:wrap; row-gap:4px;">{legend}</div>'
+        + "".join(rows)
+        + "</div>"
+    )
+
+
 def weekly_stats_table_html(cur: dict[str, dict], prev: dict[str, dict]) -> str:
     """HTML table: one row per metric with distribution stats and hours beyond threshold."""
     head_cells = ["Metric", "Threshold", "Mean", "Median", "P95", "Max", "Hours beyond", "Share", "Longest episode"]
@@ -4929,13 +5071,14 @@ def dashboard():
             st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
 
             # --- 2. DISTRIBUTION + THRESHOLD TABLE ---
-            section_header("table", "Percentiles & time beyond threshold")
+            section_header("target", "Typical levels vs limits", "Each row has its own scale · hover a row for all numbers")
             st.caption(
-                "P95 = the level 95% of readings stay below — how bad the worse moments get, without one-off sensor blips. "
-                "Hours beyond = time above the WHO / strict limit (humidity: outside the healthy band). "
-                "Gaps over 15 min (collector offline) are not counted. Deltas compare with the previous 7 days."
+                "The bar runs from the median (a typical moment) to P95 (the worse moments, ignoring one-off blips). "
+                "Hours = time above your alert threshold (humidity: outside the healthy band); collector gaps over 15 min are not counted."
             )
-            render_html(weekly_stats_table_html(wk_stats, wk_prev_stats))
+            render_html(weekly_distribution_html(wk_stats, wk_prev_stats))
+            with st.expander("Show as table"):
+                render_html(weekly_stats_table_html(wk_stats, wk_prev_stats))
 
             st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
 
