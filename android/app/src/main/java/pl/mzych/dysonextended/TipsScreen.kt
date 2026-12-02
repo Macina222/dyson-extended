@@ -118,7 +118,7 @@ internal fun showsWindow(w: AiringWindow): Boolean = w.level != InsightLevel.DAN
 
 internal fun verdictTitle(w: AiringWindow): String = if (showsWindow(w)) "${w.verdict}: ${w.whenText}" else w.verdict
 
-/** Tips tab ("Recommendations"): inside vs outside, the next 12 h and what to do about it. */
+/** Outside tab: inside vs outside, the next 12 h and what to do about it. */
 @Composable
 fun TipsScreen(tips: TipsModel, now: NowModel, modifier: Modifier = Modifier) {
     val indoor = now.data

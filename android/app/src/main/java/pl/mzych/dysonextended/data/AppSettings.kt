@@ -45,6 +45,9 @@ object AppSettings {
         private set
     var roomVolumeM3 by mutableStateOf(DEFAULT_ROOM_M3)
         private set
+    /** false = "I don't know my room's volume": the air-changes estimate is hidden. */
+    var roomVolumeKnown by mutableStateOf(true)
+        private set
     var thresholds by mutableStateOf(DEFAULT_THRESHOLDS)
         private set
     var tempComfort by mutableStateOf(DEFAULT_TEMP_COMFORT)
@@ -64,6 +67,7 @@ object AppSettings {
         homeLon = prefs.double("home_lon", DEFAULT_HOME_LON)
         homeFromPhone = prefs.getBoolean("home_from_phone", false)
         roomVolumeM3 = prefs.double("room_m3", DEFAULT_ROOM_M3)
+        roomVolumeKnown = prefs.getBoolean("room_known", true)
         thresholds = DEFAULT_THRESHOLDS.mapValues { (k, v) -> prefs.double("thr_$k", v) }
         tempComfort = prefs.double("temp_lo", DEFAULT_TEMP_COMFORT.start)..prefs.double("temp_hi", DEFAULT_TEMP_COMFORT.endInclusive)
         humBand = prefs.double("hum_lo", DEFAULT_HUM_BAND.start)..prefs.double("hum_hi", DEFAULT_HUM_BAND.endInclusive)
@@ -98,6 +102,11 @@ object AppSettings {
         prefs.edit().putDouble("room_m3", m3).apply()
     }
 
+    fun updateRoomVolumeKnown(known: Boolean) {
+        roomVolumeKnown = known
+        prefs.edit().putBoolean("room_known", known).apply()
+    }
+
     fun updateThreshold(key: String, value: Double) {
         thresholds = thresholds + (key to value)
         prefs.edit().putDouble("thr_$key", value).apply()
@@ -113,13 +122,14 @@ object AppSettings {
         prefs.edit().putDouble("hum_lo", range.start).putDouble("hum_hi", range.endInclusive).apply()
     }
 
-    /** Back to the dashboard's defaults (General options and the collector address are kept). */
+    /** Back to the defaults (General options and the collector address are kept). */
     fun resetToDefaults() {
         prefs.edit()
-            .remove("room_m3").remove("temp_lo").remove("temp_hi").remove("hum_lo").remove("hum_hi")
+            .remove("room_m3").remove("room_known").remove("temp_lo").remove("temp_hi").remove("hum_lo").remove("hum_hi")
             .apply { DEFAULT_THRESHOLDS.keys.forEach { remove("thr_$it") } }
             .apply()
         roomVolumeM3 = DEFAULT_ROOM_M3
+        roomVolumeKnown = true
         thresholds = DEFAULT_THRESHOLDS
         tempComfort = DEFAULT_TEMP_COMFORT
         humBand = DEFAULT_HUM_BAND

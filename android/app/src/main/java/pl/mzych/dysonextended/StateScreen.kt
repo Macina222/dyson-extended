@@ -105,8 +105,8 @@ fun StateScreen(model: NowModel, modifier: Modifier = Modifier) {
             val items = data?.let(::stateItems) ?: PLACEHOLDER_ITEMS
             items.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // A lone last card (odd count, e.g. "Air changes" hidden) spans the full width.
                     pair.forEach { StateCard(it, loading = data == null, modifier = Modifier.weight(1f)) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
 
@@ -152,9 +152,10 @@ private fun stateItems(d: NowData): List<StateItem> {
         else -> "—" to "Not reported yet"
     }
     val (oscValue, oscSub) = oscillationText(s.oscillation)
-    return listOf(
+    return listOfNotNull(
         StateItem(Icons.Rounded.Speed, "Fan speed", fan, fanSub),
-        StateItem(Icons.Rounded.Autorenew, "Air changes", achValue, achSub),
+        // Needs the room size: hidden when Settings says "I don't know my room's volume".
+        StateItem(Icons.Rounded.Autorenew, "Air changes", achValue, achSub).takeIf { AppSettings.roomVolumeKnown },
         StateItem(Icons.Rounded.Opacity, "Humidifier", if (s.humidifierOn) "ON" else "OFF",
             "Mist active: ${if (s.mistActive) "YES" else "NO"}"),
         StateItem(Icons.Rounded.Adjust, "Humidity target",

@@ -77,6 +77,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -162,7 +165,7 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, modifier: Modifier = 
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) {
                     Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("Reset to dashboard defaults", modifier = Modifier.padding(start = 8.dp))
+                    Text("Reset to defaults", modifier = Modifier.padding(start = 8.dp))
                 }
                 HomeLocationSection()
                 AdvancedSection(nowModel)
@@ -248,7 +251,7 @@ private fun HomeLocationSection() {
             val loc = runCatching { currentLocationOnce(context) }.getOrNull()
             if (loc != null) {
                 AppSettings.updateHomeLocation(loc.latitude, loc.longitude, fromPhone = true)
-                message = "Saved — the Tips tab now uses this place."
+                message = "Saved — the Outside tab now uses this place."
             } else {
                 message = "Couldn't get the location — kept the previous one."
             }
@@ -260,7 +263,7 @@ private fun HomeLocationSection() {
         if (granted) readLocation() else message = "Location permission denied — kept the previous one."
     }
 
-    SettingsCard(Icons.Rounded.Home, "Home location", "Outdoor air and weather on the Tips tab are for this place.") {
+    SettingsCard(Icons.Rounded.Home, "Home location", "Outdoor air and weather on the Outside tab are for this place.") {
         Text(
             "%.3f, %.3f · %s".format(Locale.ENGLISH, lat, lon, if (AppSettings.homeFromPhone) "set from this phone" else "default (Warsaw)"),
             style = MaterialTheme.typography.bodyMedium,
@@ -574,15 +577,42 @@ private fun CollectorSection(nowModel: NowModel) {
 @Composable
 private fun RoomSection() {
     val vol = AppSettings.roomVolumeM3
+    val unknown = !AppSettings.roomVolumeKnown
+    val motion = MaterialTheme.motionScheme
     SettingsCard(Icons.Rounded.MeetingRoom, "Room volume", "Used for the air-changes estimate in State.") {
-        Text("%.0f m³".format(vol), style = MaterialTheme.typography.headlineSmall)
-        Slider(
-            value = vol.toFloat(),
-            onValueChange = { AppSettings.updateRoomVolume(it.roundToInt().toDouble()) },
-            valueRange = 10f..150f,
+        AnimatedVisibility(
+            visible = !unknown,
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("%.0f m³".format(vol), style = MaterialTheme.typography.headlineSmall)
+                Slider(
+                    value = vol.toFloat(),
+                    onValueChange = { AppSettings.updateRoomVolume(it.roundToInt().toDouble()) },
+                    valueRange = 10f..150f,
+                )
+                Text("Floor area × ceiling height, e.g. 18 m² × 2.5 m = 45 m³",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { AppSettings.updateRoomVolumeKnown(unknown) },
+        ) {
+            Text("I don't know my room's volume", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Switch(checked = unknown, onCheckedChange = { AppSettings.updateRoomVolumeKnown(!it) })
+        }
+        Text(
+            if (unknown) "The \"Air changes\" card on State is hidden — it needs the room size to estimate " +
+                "how many times an hour the purifier passes all the room's air through its filter."
+            else "Turn this on if you're not sure: the air-changes estimate on State will be hidden " +
+                "instead of showing a number based on a guessed size.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text("Floor area × ceiling height, e.g. 18 m² × 2.5 m = 45 m³",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -626,6 +656,55 @@ private fun ThresholdSection() {
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+        RecommendedLimitsTable()
+    }
+}
+
+/** Where each default limit comes from (WHO for PM and formaldehyde, Dyson's scale for the two indexes). */
+private val LIMIT_SOURCES = mapOf(
+    "pm25" to "WHO 24 h guideline",
+    "pm10" to "WHO 24 h guideline",
+    "voc" to "Dyson: Moderate starts",
+    "nox" to "Dyson: Moderate starts",
+    "hcho" to "WHO indoor, 30 min",
+)
+
+/** Table of the recommended limits — the same numbers the fields start with (and "Reset to defaults" restores). */
+@Composable
+private fun RecommendedLimitsTable() {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Column(
+        Modifier
+            .padding(top = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Recommended limits (WHO / Dyson)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        THRESHOLD_FIELDS.forEachIndexed { i, (key, label, unit) ->
+            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+            val def = AppSettings.DEFAULT_THRESHOLDS.getValue(key)
+            val changed = AppSettings.thresholds[key] != def
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(pollutantIcon(key), contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp).width(52.dp))
+                Text("${formatThreshold(def)} $unit", style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.width(96.dp))
+                Text(LIMIT_SOURCES.getValue(key), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                // Marks the limits you've changed from the recommendation.
+                if (changed) Icon(Icons.Rounded.Edit, contentDescription = "Changed", tint = WARN, modifier = Modifier.size(14.dp))
+            }
+        }
+        Text(
+            "These are the default alert limits — new installs start with them and \"Reset to defaults\" brings them back. " +
+                "✎ marks the ones you've changed. WHO's levels are set to protect everyone, including people with " +
+                "asthma or other breathing problems. VOC and NO₂ are Dyson's own index (no µg/m³), so there's no WHO value for them.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

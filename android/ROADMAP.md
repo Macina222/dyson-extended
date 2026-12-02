@@ -121,6 +121,7 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 - Raport miesięczny, karta **Pollution episodes & recovery**: po lewej wykres kołowy — ile skoków było na każdym czujniku (PM2.5/PM10/VOC, jak `detect_spikes`), po prawej czas powrotu pod limit po szczycie: średni, najszybszy, najwolniejszy (tylko zakończone epizody). Pod spodem zwinięta lista 3 najgorszych epizodów.
 
 - Reports: karty **Time in tier** i **Polish air quality index** połączone w jedną „Time in air quality class” z przełącznikiem **Dyson | IJP** (we wszystkich raportach, wybór wspólny dla Day/Week/Month); IJP liczone teraz dla każdego okresu (`DayStats.ijpShares` / `meanIjp`), z porównaniem do poprzedniego okresu. Karta klas i „Main pollutant” na całą szerokość, jedna pod drugą.
+- Settings: „Reset to defaults” (bez „dashboard”); pod progami alarmowymi tabelka zalecanych limitów WHO / Dyson (te same liczby co domyślne progi, ✎ przy zmienionych); przełącznik „I don't know my room's volume” chowa kartę „Air changes” w State (samotna ostatnia karta w siatce State zajmuje całą szerokość).
 
 ## Etap 4 — Zdarzenia i notatki
 

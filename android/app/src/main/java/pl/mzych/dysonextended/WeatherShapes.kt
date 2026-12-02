@@ -25,7 +25,7 @@ import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 
-/** What the "outside" shape on the Tips tab looks like, from the current weather. */
+/** What the "outside" shape on the Outside tab looks like, from the current weather. */
 enum class SkyShape { SUN, CLOUD, RAIN, SNOW, STORM }
 
 /** WMO weather code → shape: clear = sun, cloud/fog = cloud, rain = drop, snow = flower, storm = burst. */
