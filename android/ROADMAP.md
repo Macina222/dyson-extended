@@ -120,6 +120,8 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 - Zakładka **Tips → Outside**: ikona pokazuje aktualną pogodę z pierwszej godziny prognozy (księżyc przy bezchmurnej nocy — `is_day` z Open-Meteo); domyślnie chmurka. Tytuł ekranu „Outside”.
 - Raport miesięczny, karta **Pollution episodes & recovery**: po lewej wykres kołowy — ile skoków było na każdym czujniku (PM2.5/PM10/VOC, jak `detect_spikes`), po prawej czas powrotu pod limit po szczycie: średni, najszybszy, najwolniejszy (tylko zakończone epizody). Pod spodem zwinięta lista 3 najgorszych epizodów.
 
+- Reports: karty **Time in tier** i **Polish air quality index** połączone w jedną „Time in air quality class” z przełącznikiem **Dyson | IJP** (we wszystkich raportach, wybór wspólny dla Day/Week/Month); IJP liczone teraz dla każdego okresu (`DayStats.ijpShares` / `meanIjp`), z porównaniem do poprzedniego okresu. Karta klas i „Main pollutant” na całą szerokość, jedna pod drugą.
+
 ## Etap 4 — Zdarzenia i notatki
 
 1. **Oś zdarzeń**: wykryte skoki (port `detect_spikes` / `detect_timeline_events`) jako lista z ikonami pod wykresem w Charts.

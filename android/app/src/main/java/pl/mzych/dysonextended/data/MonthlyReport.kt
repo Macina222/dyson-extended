@@ -36,7 +36,8 @@ private val IJP_CUTOFFS = mapOf(
 /** IJP class 0–6 of a PM2.5 value (used on the Tips tab for inside and outside). */
 fun ijpClassPm25(v: Double): Int = IJP_CUTOFFS.getValue("pm25").indexOfFirst { v <= it }.let { if (it < 0) 6 else it }
 
-private fun ijpClass(r: Reading): Int? = POLLUTANT_KEYS.mapNotNull { k ->
+/** IJP class of a reading = its worst pollutant (like the dashboard). */
+internal fun ijpClass(r: Reading): Int? = POLLUTANT_KEYS.mapNotNull { k ->
     r.value(k)?.let { v -> IJP_CUTOFFS.getValue(k).indexOfFirst { v <= it }.let { if (it < 0) 6 else it } }
 }.maxOrNull()
 
@@ -115,8 +116,6 @@ data class MonthlyReport(
     val previous: DayStats,
     val days: List<DayStats>,                       // 1..lengthOfMonth (future days: hasData = false)
     val routine: Map<String, List<List<Double?>>>,  // metric → [weekday 0..6][hour 0..23] mean
-    val ijpShares: List<Double>,                    // % of time per IJP class 0..6
-    val meanIjp: Double?,
     val episodes: List<Episode>,                    // all of them, worst first (peak ÷ limit)
     val usage: Usage,
     val prevUsage: Usage?,                          // previous month, same stretch; null = no data
@@ -139,11 +138,6 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
     }
 
     val inMonth = rows.filter { it.t in start until end }
-    val weights = inMonth.indices.map { i ->
-        val next = if (i + 1 < inMonth.size) inMonth[i + 1].t else inMonth[i].t + 60
-        (next - inMonth[i].t).coerceIn(0, 300).toDouble()
-    }
-
     // Routine: plain mean per weekday × hour, like the dashboard's pivot table.
     val routine = ROUTINE_METRICS.associateWith { metric ->
         val sum = Array(7) { DoubleArray(24) }
@@ -158,16 +152,6 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
         (0 until 7).map { d -> (0 until 24).map { h -> if (n[d][h] > 0) sum[d][h] / n[d][h] else null } }
     }
 
-    val ijpW = DoubleArray(7)
-    var ijpSum = 0.0
-    var ijpTotal = 0.0
-    inMonth.forEachIndexed { i, r ->
-        val c = ijpClass(r) ?: return@forEachIndexed
-        ijpW[c] += weights[i]
-        ijpSum += c * weights[i]
-        ijpTotal += weights[i]
-    }
-
     return MonthlyReport(
         month = month,
         isCurrent = isCurrent,
@@ -175,8 +159,6 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
         previous = dayStats(rows, prevStartZ.toEpochSecond(), prevEnd, thresholds),
         days = days,
         routine = routine,
-        ijpShares = ijpW.map { if (ijpTotal > 0) it / ijpTotal * 100 else 0.0 },
-        meanIjp = if (ijpTotal > 0) ijpSum / ijpTotal else null,
         episodes = allEpisodes(inMonth, thresholds),
         usage = usage(rows, start, end),
         prevUsage = usage(rows, prevStartZ.toEpochSecond(), prevEnd).takeIf { it.activeHours > 0 || it.mistHours > 0 },

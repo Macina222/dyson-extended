@@ -41,7 +41,7 @@ class DailyReportPrintTest {
             val m = buildMonthlyReport(rows, ym, AppSettings.DEFAULT_THRESHOLDS)
             println("MONTH ${m.month} current=${m.isCurrent} good=${m.current.goodPct} prevHas=${m.previous.hasData} days=${m.days.count { it.hasData }}")
             println("MONTH  usage=${m.usage} prev=${m.prevUsage}")
-            println("MONTH  ijp=${m.ijpShares.map { "%.1f".format(it) }} mean=${m.meanIjp}")
+            println("MONTH  ijp=${m.current.ijpShares.map { "%.1f".format(it) }} mean=${m.current.meanIjp}")
             println("MONTH  dailyPm=${m.days.mapIndexedNotNull { i, d -> d.avg["pm25"]?.let { "${i + 1}:%.1f".format(it) } }}")
             m.episodes.forEach { println("MONTH  ep $it dur=${it.durationMin} rec=${it.recoveryMin}") }
             println("MONTH  routinePm Mon=${m.routine["pm25"]!![0].map { it?.let { v -> "%.0f".format(v) } }}")

@@ -173,6 +173,8 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
     var weekly by remember { mutableStateOf<WeeklyReport?>(null) }
     var first by remember { mutableStateOf<LocalDate?>(null) }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    // Dyson | IJP on the "Time in air quality class" card; shared by Day, Week and Month.
+    var classScale by rememberSaveable { mutableStateOf(ClassScale.DYSON) }
 
     // Recompute when the period changes, after every history sync, or when the alert limits change.
     LaunchedEffect(period, dayEpoch, weekEpoch, monthIndex, nowModel.historyVersion, AppSettings.thresholds) {
@@ -216,7 +218,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                     when {
                         r == null || r.day != day -> LoadingCards()
                         !r.current.hasData -> EmptyCard("No readings for this day.")
-                        else -> DailyContent(r)
+                        else -> DailyContent(r, classScale) { classScale = it }
                     }
                 }
                 ReportPeriod.WEEK -> {
@@ -238,7 +240,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                     when {
                         w == null || w.weekStart != weekStart -> LoadingCards()
                         !w.current.hasData -> EmptyCard("No readings for this week.")
-                        else -> WeeklyContent(w)
+                        else -> WeeklyContent(w, classScale) { classScale = it }
                     }
                 }
                 ReportPeriod.MONTH -> {
@@ -261,7 +263,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                         m == null || m.month != month -> LoadingCards()
                         !m.current.hasData -> EmptyCard("No readings for this month.")
                         // Tapping a calendar day opens that day's report.
-                        else -> MonthlyContent(m, onOpenDay = { d -> dayEpoch = d.toEpochDay(); period = ReportPeriod.DAY })
+                        else -> MonthlyContent(m, classScale, { classScale = it }, onOpenDay = { d -> dayEpoch = d.toEpochDay(); period = ReportPeriod.DAY })
                     }
                 }
             }
@@ -349,7 +351,7 @@ private fun ReportDatePicker(initial: LocalDate, first: LocalDate, today: LocalD
 }
 
 @Composable
-private fun DailyContent(r: DailyReport) {
+private fun DailyContent(r: DailyReport, scale: ClassScale, onScale: (ClassScale) -> Unit) {
     val cur = r.current
     val prev = r.previous.takeIf { it.hasData }
     val vsText = if (r.isToday) "vs yesterday, same hours" else "vs ${DAY_FMT.format(r.day.minusDays(1))}"
@@ -357,7 +359,7 @@ private fun DailyContent(r: DailyReport) {
     ScoreCard(cur, prev, vsText, noun = "day")
     TakeawaysCard(cur)
     KpiGrid(cur, prev)
-    DonutPair(cur, prev)
+    DonutPair(cur, prev, scale, onScale)
     SensorRingsCard(cur)
     HourStripCard(cur, prev, r.isToday)
 }
@@ -541,58 +543,93 @@ private fun KpiCard(icon: ImageVector, title: String, value: String, modifier: M
 
 // --- 4. Donuts ---------------------------------------------------------------------------------
 
-/** "Time in tier" and "Main pollutant" side by side, both as tall as the taller one. */
+/** Which scale the "Time in air quality class" card uses. */
+enum class ClassScale(val label: String) { DYSON("Dyson"), IJP("Polish index (IJP)") }
+
+/** "Time in air quality class" (with the Dyson | IJP switch) and "Main pollutant" below it, both full width. */
 @Composable
-private fun DonutPair(cur: DayStats, prev: DayStats?) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Max)) {
-        TierDonutCard(cur, prev, Modifier.weight(1f).fillMaxHeight())
-        DominantDonutCard(cur, prev, Modifier.weight(1f).fillMaxHeight())
-    }
+private fun DonutPair(cur: DayStats, prev: DayStats?, scale: ClassScale, onScale: (ClassScale) -> Unit) {
+    ClassCard(cur, prev, scale, onScale)
+    DominantDonutCard(cur, prev)
 }
 
 @Composable
-private fun TierDonutCard(cur: DayStats, prev: DayStats?, modifier: Modifier) {
-    ReportCard(modifier) {
-        CardHeader(Icons.Rounded.DonutLarge, "Time in tier")
-        Donut(
-            slices = TIERS.mapIndexed { i, (_, hex) -> DonutSlice(cur.tierShares[i], hexColor(hex)) },
-            modifier = Modifier.size(120.dp).align(Alignment.CenterHorizontally),
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("%.0f%%".format(cur.goodPct), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Good", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+private fun ClassCard(cur: DayStats, prev: DayStats?, scale: ClassScale, onScale: (ClassScale) -> Unit) {
+    ReportCard {
+        CardHeader(Icons.Rounded.DonutLarge, "Time in air quality class")
+        SegmentedChoice(ClassScale.entries, selected = scale, label = { it.label }, onSelect = onScale)
+        // Both scales: share of time per class, judged by the worst sensor of each reading.
+        val classes: List<Pair<String, Color>>
+        val shares: List<Double>
+        val prevShares: List<Double>?
+        if (scale == ClassScale.DYSON) {
+            classes = TIERS.map { (name, hex) -> name to hexColor(hex) }
+            shares = cur.tierShares
+            prevShares = prev?.tierShares
+        } else {
+            classes = IJP_LEVELS.map { it.label to hexColor(it.color) }
+            shares = cur.ijpShares
+            prevShares = prev?.ijpShares
         }
-        TIERS.forEachIndexed { i, (name, hex) ->
-            val share = cur.tierShares[i]
-            if (share >= 0.05 || (prev?.tierShares?.get(i) ?: 0.0) >= 0.5) {
-                LegendRow(hexColor(hex), name, share, prev?.tierShares?.get(i), higherIsBetter = i == 0)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DominantDonutCard(cur: DayStats, prev: DayStats?, modifier: Modifier) {
-    val top = cur.dominantShares.maxByOrNull { it.value }
-    ReportCard(modifier) {
-        CardHeader(Icons.Rounded.PieChart, "Main pollutant")
-        Donut(
-            slices = POLLUTANT_KEYS.map { DonutSlice(cur.dominantShares[it] ?: 0.0, POLLUTANT_COLORS.getValue(it)) },
-            modifier = Modifier.size(120.dp).align(Alignment.CenterHorizontally),
-        ) {
-            if (top != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Donut(
+                slices = classes.mapIndexed { i, (_, c) -> DonutSlice(shares[i], c) },
+                modifier = Modifier.size(120.dp),
+            ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(pollutantIcon(top.key), contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text(POLLUTANT_LABELS.getValue(top.key), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    if (scale == ClassScale.DYSON) {
+                        Text("%.0f%%".format(cur.goodPct), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Good", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text(cur.meanIjp?.let { "%.2f".format(it) } ?: "—", style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
+                        Text("mean", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                classes.forEachIndexed { i, (name, color) ->
+                    if (shares[i] >= 0.05 || (prevShares?.get(i) ?: 0.0) >= 0.5) {
+                        LegendRow(color, name, shares[i], prevShares?.get(i), higherIsBetter = i == 0)
+                    }
                 }
             }
         }
-        POLLUTANT_KEYS.sortedByDescending { cur.dominantShares[it] ?: 0.0 }.forEach { k ->
-            val share = cur.dominantShares[k] ?: 0.0
-            if (share >= 0.05) LegendRow(POLLUTANT_COLORS.getValue(k), POLLUTANT_LABELS.getValue(k), share,
-                prev?.dominantShares?.get(k), higherIsBetter = null)
+        if (scale == ClassScale.IJP) {
+            // What the most common class means.
+            val top = shares.withIndex().maxBy { it.value }.index
+            Takeaway(Icons.Rounded.Info, hexColor(IJP_LEVELS[top].color), "Mostly ${IJP_LEVELS[top].label}: ${IJP_LEVELS[top].meaning}")
         }
+    }
+}
+
+@Composable
+private fun DominantDonutCard(cur: DayStats, prev: DayStats?) {
+    val top = cur.dominantShares.maxByOrNull { it.value }
+    ReportCard {
+        CardHeader(Icons.Rounded.PieChart, "Main pollutant")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Donut(
+                slices = POLLUTANT_KEYS.map { DonutSlice(cur.dominantShares[it] ?: 0.0, POLLUTANT_COLORS.getValue(it)) },
+                modifier = Modifier.size(120.dp),
+            ) {
+                if (top != null) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(pollutantIcon(top.key), contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(POLLUTANT_LABELS.getValue(top.key), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                POLLUTANT_KEYS.sortedByDescending { cur.dominantShares[it] ?: 0.0 }.forEach { k ->
+                    val share = cur.dominantShares[k] ?: 0.0
+                    if (share >= 0.05) LegendRow(POLLUTANT_COLORS.getValue(k), POLLUTANT_LABELS.getValue(k), share,
+                        prev?.dominantShares?.get(k), higherIsBetter = null)
+                }
+            }
+        }
+        Text("Share of time each sensor was the worst one.", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -732,7 +769,7 @@ private fun goodColor(pct: Double): Color = when {
 private fun weekday(d: LocalDate): String = d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)
 
 @Composable
-private fun WeeklyContent(w: WeeklyReport) {
+private fun WeeklyContent(w: WeeklyReport, scale: ClassScale, onScale: (ClassScale) -> Unit) {
     val cur = w.current
     val prev = w.previous.takeIf { it.hasData }
     ScoreCard(cur, prev, if (w.isCurrent) "vs last week, same time" else "vs the week before", noun = "week")
@@ -741,7 +778,7 @@ private fun WeeklyContent(w: WeeklyReport) {
     GoodByDayCard(w)
     LevelsCard(w)
     HoursAboveCard(w)
-    DonutPair(cur, prev)
+    DonutPair(cur, prev, scale, onScale)
 }
 
 @Composable
@@ -958,7 +995,7 @@ private val MIST_STOPS = listOf(Color(0xFFCCFBF1), Color(0xFF2DD4BF), Color(0xFF
 private val VIRIDIS_STOPS = listOf(Color(0xFF440154), Color(0xFF3B528B), Color(0xFF21918C), Color(0xFF5EC962), Color(0xFFFDE725))
 
 @Composable
-private fun MonthlyContent(m: MonthlyReport, onOpenDay: (LocalDate) -> Unit) {
+private fun MonthlyContent(m: MonthlyReport, scale: ClassScale, onScale: (ClassScale) -> Unit, onOpenDay: (LocalDate) -> Unit) {
     val cur = m.current
     val prev = m.previous.takeIf { it.hasData }
     ScoreCard(cur, prev, if (m.isCurrent) "vs last month, same days" else "vs the month before", noun = "month")
@@ -967,9 +1004,8 @@ private fun MonthlyContent(m: MonthlyReport, onOpenDay: (LocalDate) -> Unit) {
     UsageCards(m)
     CalendarCard(m, onOpenDay)
     RoutineCard(m)
-    IjpCard(m)
     EpisodesCard(m.episodes)
-    DonutPair(cur, prev)
+    DonutPair(cur, prev, scale, onScale)
 }
 
 @Composable
@@ -991,7 +1027,7 @@ private fun MonthlyTakeawaysCard(m: MonthlyReport) {
                     "Toughest day: ${WEEKDAY_FMT.format(m.month.atDay(worst.index + 1))} — %.0f%% Good.".format(worst.value.goodPct))
             }
         }
-        m.meanIjp?.let { ijp ->
+        s.meanIjp?.let { ijp ->
             val lvl = IJP_LEVELS[ijp.roundToInt().coerceIn(0, 6)]
             Takeaway(Icons.Rounded.Flag, hexColor(lvl.color), "Average Polish index (IJP): %.2f — ${lvl.label.substringAfter("· ")}.".format(ijp))
         }
@@ -1187,35 +1223,6 @@ private fun routineIcon(k: String): ImageVector = when (k) {
 }
 
 private data class RoutineScale(val stops: List<Color>, val lo: Double, val hi: Double, val unit: String)
-
-// --- IJP (Polish air quality index) ------------------------------------------------------------
-
-@Composable
-private fun IjpCard(m: MonthlyReport) {
-    ReportCard {
-        CardHeader(Icons.Rounded.Flag, "Polish air quality index (IJP 0–6)")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Donut(
-                slices = IJP_LEVELS.mapIndexed { i, l -> DonutSlice(m.ijpShares[i], hexColor(l.color)) },
-                modifier = Modifier.size(120.dp),
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(m.meanIjp?.let { "%.2f".format(it) } ?: "—", style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold)
-                    Text("mean", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                IJP_LEVELS.forEachIndexed { i, l ->
-                    if (m.ijpShares[i] >= 0.05) LegendRow(hexColor(l.color), l.label, m.ijpShares[i], null, higherIsBetter = null)
-                }
-            }
-        }
-        // What the most common class means.
-        val top = m.ijpShares.withIndex().maxBy { it.value }.index
-        Takeaway(Icons.Rounded.Info, hexColor(IJP_LEVELS[top].color), "Mostly ${IJP_LEVELS[top].label}: ${IJP_LEVELS[top].meaning}")
-    }
-}
 
 // --- Pollution episodes ------------------------------------------------------------------------
 
