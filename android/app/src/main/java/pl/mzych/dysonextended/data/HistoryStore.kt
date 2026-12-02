@@ -75,7 +75,7 @@ object HistoryStore {
         withContext(Dispatchers.IO) {
             val out = file(context)
             while (true) {
-                val page = getJson("$COLLECTOR_URL/api/rows?since=$since&limit=$PAGE")
+                val page = getJson("${AppSettings.collectorUrl}/api/rows?since=$since&limit=$PAGE")
                 val columns = page.getJSONArray("columns").toStringList()
                 val rows = page.getJSONArray("rows")
                 if (rows.length() == 0) break
@@ -90,6 +90,12 @@ object HistoryStore {
             }
         }
         SyncResult(added = added, total = list.size)
+    }
+
+    /** Settings → "Re-download history": forget the local copy; the next sync fetches everything. */
+    suspend fun clear(context: Context) = mutex.withLock {
+        withContext(Dispatchers.IO) { file(context).delete() }
+        cache = mutableListOf()
     }
 
     private suspend fun loadLocked(context: Context): MutableList<Reading> {

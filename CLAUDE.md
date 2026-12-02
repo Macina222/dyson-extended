@@ -53,7 +53,7 @@ Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefi
 
 `collector/api.py` is deliberately stdlib-only (it runs on Termux with no pandas) and has its own copies of logic that also lives in `app.py`. If you change one side, update the other:
 
-- The tier names and colors (`TIERS`) and the per-pollutant cutoffs (`CUTOFFS` in api.py, `DYSON_CUTOFFS` in app.py)
+- The tier names and colors (`TIERS`) and the per-pollutant cutoffs (`CUTOFFS` in api.py, `DYSON_CUTOFFS` in app.py) — also `DYSON_CUTOFFS` in `android/.../data/Severity.kt` (the Now card's severity chart, port of `severity_score`)
 - The raw→app scaling described above
 - The idle deep-clean codes (`IDLE_CLSC` in api.py, `IDLE_CLSC_CODES` in app.py)
 - The forecast rules: `notify.py` (`STORM_CODE`, `GUST_KMH`, `WET_PROB`, `AIRING_HOURS`, GIOŚ calibration clamp 0.5–2) mirrors `build_outdoor_outlook` / `OUTLOOK_*` in app.py

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The collector serves plain http:// on port 8000. Allow that ONLY for the collector's
-     Tailscale address (the Tailscale tunnel itself is encrypted); everything else stays https-only. -->
+     Tailscale address and Tailscale MagicDNS names (*.ts.net) — the Tailscale tunnel itself is
+     encrypted; everything else stays https-only. A new Tailscale IP must be added here too. -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">100.109.88.89</domain>
+        <domain includeSubdomains="true">ts.net</domain>
     </domain-config>
 </network-security-config>

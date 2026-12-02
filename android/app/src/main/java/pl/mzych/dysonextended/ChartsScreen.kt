@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -38,7 +37,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import pl.mzych.dysonextended.data.AppSettings
 import pl.mzych.dysonextended.data.HistoryStore
 import pl.mzych.dysonextended.data.Reading
 import java.time.Instant
@@ -81,7 +80,12 @@ import kotlin.math.roundToInt
 
 /** Time windows offered above the chart. */
 enum class ChartRange(val label: String, val hours: Int) {
-    H6("6 h", 6), H24("24 h", 24), D3("3 d", 72), D7("7 d", 168),
+    H6("6 h", 6), H24("24 h", 24), D3("3 d", 72), D7("7 d", 168);
+
+    companion object {
+        /** Settings stores the enum name ("H24"); fall back to 24 h for anything unknown. */
+        fun fromKey(key: String) = entries.firstOrNull { it.name == key } ?: H24
+    }
 }
 
 /** A chartable metric: how to label, format and judge it. */
@@ -97,6 +101,13 @@ data class ChartMetric(
 )
 
 // Limits match the dashboard's default alert thresholds (WHO 24 h for PM, Dyson "Moderate" for VOC/NO₂).
+/** Limit lines and comfort bands come from Settings (the values in CHART_METRICS are only defaults). */
+fun ChartMetric.withSettings(): ChartMetric = when (key) {
+    "temp_c" -> copy(comfort = AppSettings.tempComfort)
+    "humidity_pct" -> copy(comfort = AppSettings.humBand)
+    else -> copy(limit = AppSettings.thresholds[key] ?: limit)
+}
+
 val CHART_METRICS = listOf(
     ChartMetric("pm25", "PM2.5", "µg/m³", Icons.Rounded.Grain, 0, 8.0, limit = 15.0),
     ChartMetric("pm10", "PM10", "µg/m³", Icons.Rounded.BlurOn, 0, 8.0, limit = 45.0),
@@ -122,9 +133,11 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
     var syncProgress by remember { mutableIntStateOf(0) }
     var syncError by remember { mutableStateOf<String?>(null) }
     var lastSync by remember { mutableStateOf<Instant?>(null) }
-    var range by rememberSaveable { mutableStateOf(ChartRange.H24) }
+    var pulling by remember { mutableStateOf(false) }   // pull-to-refresh in progress
+    // Starts at the default range from Settings → General.
+    var range by rememberSaveable { mutableStateOf(ChartRange.fromKey(AppSettings.defaultChartRange)) }
     var metricKey by rememberSaveable { mutableStateOf("pm25") }
-    val metric = CHART_METRICS.first { it.key == metricKey }
+    val metric = CHART_METRICS.first { it.key == metricKey }.withSettings()
 
     suspend fun syncNow() {
         syncing = true
@@ -149,62 +162,74 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Charts", style = MaterialTheme.typography.headlineMedium)
-        SyncStatus(
-            count = readings.size,
-            syncing = syncing,
-            progress = syncProgress,
-            error = syncError,
-            lastSync = lastSync,
-            onRefresh = { scope.launch { if (!syncing) syncNow() } },
-        )
-
-        if (readings.isEmpty()) {
-            Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                if (syncing) LoadingIndicator() else Text("No data yet")
+    RefreshBox(
+        isRefreshing = pulling,
+        onRefresh = {
+            scope.launch {
+                pulling = true
+                if (!syncing) syncNow()
+                pulling = false
             }
-            return@Column
-        }
-
-        RangeButtons(selected = range, onSelect = { range = it })
-        MetricChips(selected = metricKey, onSelect = { metricKey = it })
-
-        val end = readings.last().t
-        val start = end - range.hours * 3600L
-        val inRange = remember(readings, range) { readings.filter { it.t > start } }
-
-        Card(
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        },
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.padding(start = 8.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)) {
-                    Icon(metric.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Text(
-                        "${metric.label} · ${metric.unit}",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 8.dp),
+            Text("Charts", style = MaterialTheme.typography.headlineMedium)
+            SyncStatus(
+                count = readings.size,
+                syncing = syncing,
+                progress = syncProgress,
+                error = syncError,
+                lastSync = lastSync,
+                onRefresh = { scope.launch { if (!syncing) syncNow() } },
+            )
+
+            if (readings.isEmpty()) {
+                Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                    if (syncing) LoadingIndicator() else Text("No data yet")
+                }
+                return@Column
+            }
+
+            SegmentedChoice(ChartRange.entries, selected = range, label = { it.label }, onSelect = { range = it })
+            MetricChips(selected = metricKey, onSelect = { metricKey = it })
+
+            val end = readings.last().t
+            val start = end - range.hours * 3600L
+            val inRange = remember(readings, range) { readings.filter { it.t > start } }
+
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(Modifier.padding(start = 8.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)) {
+                        Icon(metric.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text(
+                            "${metric.label} · ${metric.unit}",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    BigChart(
+                        readings = inRange,
+                        metric = metric,
+                        startT = start,
+                        endT = end,
+                        modifier = Modifier.fillMaxWidth().height(240.dp),
                     )
                 }
-                BigChart(
-                    readings = inRange,
-                    metric = metric,
-                    startT = start,
-                    endT = end,
-                    modifier = Modifier.fillMaxWidth().height(240.dp),
-                )
             }
-        }
 
-        StatsRow(inRange, metric)
-        Spacer(Modifier.height(12.dp))
+            StatsRow(inRange, metric)
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
@@ -239,30 +264,6 @@ private fun SyncStatus(
             modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
         IconButton(onClick = onRefresh, enabled = !syncing) { Icon(Icons.Rounded.Refresh, contentDescription = "Sync now") }
-    }
-}
-
-/** Expressive connected button group: 6 h | 24 h | 3 d | 7 d. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun RangeButtons(selected: ChartRange, onSelect: (ChartRange) -> Unit) {
-    val options = ChartRange.entries
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-    ) {
-        options.forEachIndexed { index, option ->
-            ToggleButton(
-                checked = option == selected,
-                onCheckedChange = { onSelect(option) },
-                modifier = Modifier.weight(1f),
-                shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
-            ) { Text(option.label) }
-        }
     }
 }
 

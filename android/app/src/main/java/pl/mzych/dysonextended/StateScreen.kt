@@ -21,7 +21,6 @@ import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.Opacity
-import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -40,11 +39,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import pl.mzych.dysonextended.data.AppSettings
 import pl.mzych.dysonextended.data.MaintenanceInfo
 import pl.mzych.dysonextended.data.NowData
-
-/** Room size used for the air-changes estimate (the dashboard's default "Room volume"). */
-private const val ROOM_VOLUME_M3 = 45.0
 
 /** Airflow of the PH2 per fan speed, m³/h (same table as DYSON_PH2_FLOW_M3H in app.py). */
 private val FLOW_M3H = mapOf(
@@ -69,42 +66,45 @@ fun StateScreen(model: NowModel, modifier: Modifier = Modifier) {
         return
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("Purifier state", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            if (data == null) "Connecting to the collector…" else "Updated ${data.updatedAt} · ${data.ageSeconds} s ago",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    RefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Purifier state", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                if (data == null) "Connecting to the collector…" else "Updated ${data.updatedAt} · ${data.ageSeconds} s ago",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-        SectionTitle("Settings")
-        // 7 cards, two per row; while loading show 7 shimmering ones with the same labels.
-        val items = data?.let(::stateItems) ?: PLACEHOLDER_ITEMS
-        items.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { StateCard(it, loading = data == null, modifier = Modifier.weight(1f)) }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            SectionTitle("Settings")
+            // Big accent pill: power + airflow / mist / night-mode icons.
+            PowerPill(data)
+            // The other 6 cards, two per row; while loading show shimmering ones with the same labels.
+            val items = data?.let(::stateItems) ?: PLACEHOLDER_ITEMS
+            items.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { StateCard(it, loading = data == null, modifier = Modifier.weight(1f)) }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
-        }
 
-        SectionTitle("Maintenance")
-        // Same predictions as the dashboard (data/Predictions.kt), computed from the local history.
-        val m = model.maintenance
-        MaintenanceCard(Icons.Rounded.FilterAlt, "HEPA + Carbon + De-NOx filter", m?.let { it.filter ?: NOT_LOGGED })
-        MaintenanceCard(Icons.Rounded.WaterDrop, "Water tank", m?.water)
-        MaintenanceCard(Icons.Rounded.CleaningServices, "Deep clean cycle", m?.deepClean)
-        Spacer(Modifier.height(12.dp))
+            SectionTitle("Maintenance")
+            // Same predictions as the dashboard (data/Predictions.kt), computed from the local history.
+            val m = model.maintenance
+            MaintenanceCard(Icons.Rounded.FilterAlt, "HEPA + Carbon + De-NOx filter", m?.let { it.filter ?: NOT_LOGGED })
+            MaintenanceCard(Icons.Rounded.WaterDrop, "Water tank", m?.water)
+            MaintenanceCard(Icons.Rounded.CleaningServices, "Deep clean cycle", m?.deepClean)
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }
 
 private val PLACEHOLDER_ITEMS = listOf(
-    StateItem(Icons.Rounded.PowerSettingsNew, "Power", "", ""),
     StateItem(Icons.Rounded.Speed, "Fan speed", "", ""),
     StateItem(Icons.Rounded.Autorenew, "Air changes", "", ""),
     StateItem(Icons.Rounded.Opacity, "Humidifier", "", ""),
@@ -130,7 +130,6 @@ private fun stateItems(d: NowData): List<StateItem> {
     }
     val (oscValue, oscSub) = oscillationText(s.oscillation)
     return listOf(
-        StateItem(Icons.Rounded.PowerSettingsNew, "Power", d.power, "Auto purify: ${s.autoMode}"),
         StateItem(Icons.Rounded.Speed, "Fan speed", fan, fanSub),
         StateItem(Icons.Rounded.Autorenew, "Air changes", achValue, achSub),
         StateItem(Icons.Rounded.Opacity, "Humidifier", if (s.humidifierOn) "ON" else "OFF",
@@ -146,7 +145,7 @@ private fun stateItems(d: NowData): List<StateItem> {
 /** Air changes per hour from fan speed and room volume (port of estimate_ach in app.py). */
 private fun estimateAch(power: String, fan: String, night: Boolean): Pair<String, String> {
     if (!power.equals("ON", ignoreCase = true)) return "0.0 ACH" to "Purifier standby (OFF)"
-    val vol = ROOM_VOLUME_M3
+    val vol = AppSettings.roomVolumeM3   // from Settings
     if (fan.equals("AUTO", ignoreCase = true)) {
         val maxSpeed = if (night) 4 else 10
         val lo = FLOW_M3H.getValue(1) / vol

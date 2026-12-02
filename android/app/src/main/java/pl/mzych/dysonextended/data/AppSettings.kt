@@ -1,0 +1,124 @@
+package pl.mzych.dysonextended.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlin.math.exp
+
+/**
+ * User settings, saved on the phone (SharedPreferences = a small key/value file in app storage).
+ *
+ * Every value is Compose state: when it changes in Settings, the screens that read it redraw.
+ * Defaults are the dashboard's DEFAULT_SETTINGS in app.py. Call [init] once at app start.
+ */
+/** App colour theme: follow the phone, or force light / dark. */
+enum class ThemeMode(val label: String) { SYSTEM("Device"), LIGHT("Light"), DARK("Dark") }
+
+object AppSettings {
+    const val DEFAULT_URL = "http://100.109.88.89:8000"
+    const val DEFAULT_ROOM_M3 = 45.0
+    val DEFAULT_THRESHOLDS = mapOf("pm25" to 15.0, "pm10" to 45.0, "voc" to 4.0, "nox" to 4.0, "hcho" to 0.100)
+    val DEFAULT_TEMP_COMFORT = 19.0..24.0
+    val DEFAULT_HUM_BAND = 30.0..60.0           // HUM_FLOOR / HUM_CEIL
+    private val DEW_COMFORT = 7.0..12.0          // dashboard's default dew-point comfort
+
+    private lateinit var prefs: SharedPreferences
+
+    var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+        private set
+    /** Range the Charts tab opens with: "H6", "H24", "D3" or "D7" (ChartRange names). */
+    var defaultChartRange by mutableStateOf("H24")
+        private set
+    var collectorUrl by mutableStateOf(DEFAULT_URL)
+        private set
+    var roomVolumeM3 by mutableStateOf(DEFAULT_ROOM_M3)
+        private set
+    var thresholds by mutableStateOf(DEFAULT_THRESHOLDS)
+        private set
+    var tempComfort by mutableStateOf(DEFAULT_TEMP_COMFORT)
+        private set
+    var humBand by mutableStateOf(DEFAULT_HUM_BAND)
+        private set
+    /** Bumped by [resetToDefaults], so text fields know to show the default values again. */
+    var resetCount by mutableStateOf(0)
+        private set
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        themeMode = ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM
+        defaultChartRange = prefs.getString("chart_range", null) ?: "H24"
+        collectorUrl = prefs.getString("collector_url", null) ?: DEFAULT_URL
+        roomVolumeM3 = prefs.double("room_m3", DEFAULT_ROOM_M3)
+        thresholds = DEFAULT_THRESHOLDS.mapValues { (k, v) -> prefs.double("thr_$k", v) }
+        tempComfort = prefs.double("temp_lo", DEFAULT_TEMP_COMFORT.start)..prefs.double("temp_hi", DEFAULT_TEMP_COMFORT.endInclusive)
+        humBand = prefs.double("hum_lo", DEFAULT_HUM_BAND.start)..prefs.double("hum_hi", DEFAULT_HUM_BAND.endInclusive)
+    }
+
+    fun updateThemeMode(mode: ThemeMode) {
+        themeMode = mode
+        prefs.edit().putString("theme", mode.name).apply()
+    }
+
+    fun updateDefaultChartRange(key: String) {
+        defaultChartRange = key
+        prefs.edit().putString("chart_range", key).apply()
+    }
+
+    fun updateCollectorUrl(url: String) {
+        collectorUrl = url.trim().trimEnd('/')
+        prefs.edit().putString("collector_url", collectorUrl).apply()
+    }
+
+    fun updateRoomVolume(m3: Double) {
+        roomVolumeM3 = m3
+        prefs.edit().putDouble("room_m3", m3).apply()
+    }
+
+    fun updateThreshold(key: String, value: Double) {
+        thresholds = thresholds + (key to value)
+        prefs.edit().putDouble("thr_$key", value).apply()
+    }
+
+    fun updateTempComfort(range: ClosedFloatingPointRange<Double>) {
+        tempComfort = range
+        prefs.edit().putDouble("temp_lo", range.start).putDouble("temp_hi", range.endInclusive).apply()
+    }
+
+    fun updateHumBand(range: ClosedFloatingPointRange<Double>) {
+        humBand = range
+        prefs.edit().putDouble("hum_lo", range.start).putDouble("hum_hi", range.endInclusive).apply()
+    }
+
+    /** Back to the dashboard's defaults (General options and the collector address are kept). */
+    fun resetToDefaults() {
+        prefs.edit()
+            .remove("room_m3").remove("temp_lo").remove("temp_hi").remove("hum_lo").remove("hum_hi")
+            .apply { DEFAULT_THRESHOLDS.keys.forEach { remove("thr_$it") } }
+            .apply()
+        roomVolumeM3 = DEFAULT_ROOM_M3
+        thresholds = DEFAULT_THRESHOLDS
+        tempComfort = DEFAULT_TEMP_COMFORT
+        humBand = DEFAULT_HUM_BAND
+        resetCount++
+    }
+
+    /**
+     * Healthy humidity at [tempC]: the relative humidity that gives a 7–12 °C dew point, kept inside
+     * [humBand]. Same formula as optimal_humidity() in app.py.
+     */
+    fun optimalHumidity(tempC: Double): ClosedFloatingPointRange<Double> {
+        val a = 17.62
+        val b = 243.12
+        fun rh(dew: Double) = (100.0 * exp(a * dew / (b + dew) - a * tempC / (b + tempC)))
+            .coerceIn(humBand.start, humBand.endInclusive)
+        return rh(DEW_COMFORT.start)..rh(DEW_COMFORT.endInclusive)
+    }
+
+    // SharedPreferences has no Double: store the number as text.
+    private fun SharedPreferences.double(key: String, default: Double) =
+        getString(key, null)?.toDoubleOrNull() ?: default
+
+    private fun SharedPreferences.Editor.putDouble(key: String, value: Double) = putString(key, value.toString())
+}

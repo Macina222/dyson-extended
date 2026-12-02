@@ -6,8 +6,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-// Collector phone on Tailscale (same address diagnose.py uses). Change here if it ever moves.
-const val COLLECTOR_URL = "http://100.109.88.89:8000"
+// The collector's address comes from Settings (AppSettings.collectorUrl).
 
 /** One pollutant reading, e.g. PM2.5 = 16 µg/m³ (Good). */
 data class Pollutant(
@@ -39,6 +38,8 @@ data class NowData(
     val filterPct: Double?,
     val waterTankOk: Boolean?,
     val device: DeviceState,
+    val collectorBatteryPct: Int?,     // the collector phone's battery (Termux:API), null if unknown
+    val collectorPlugged: Boolean?,
 )
 
 /** Purifier settings and maintenance counters for the State tab (the "state" block of /api/now). */
@@ -63,8 +64,8 @@ data class DeviceState(
 /** Recent history per metric key ("pm25", "temp_c", …), oldest first. Nulls are gaps. */
 typealias History = Map<String, List<Double?>>
 
-private fun getJson(path: String): JSONObject {
-    val connection = URL("$COLLECTOR_URL$path").openConnection() as HttpURLConnection
+private fun getJson(path: String, baseUrl: String = AppSettings.collectorUrl): JSONObject {
+    val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection
     connection.connectTimeout = 5_000
     connection.readTimeout = 8_000
     try {
@@ -85,6 +86,11 @@ suspend fun fetchHistory(hours: Int = 6, stepMin: Int = 5): History = withContex
     keys.associateWith { key ->
         List(points.length()) { i -> points.getJSONObject(i).doubleOrNull(key) }
     }
+}
+
+/** Settings → "Test connection": loads /api/now from [baseUrl] (maybe not saved yet). */
+suspend fun testCollector(baseUrl: String): NowData = withContext(Dispatchers.IO) {
+    parseNow(getJson("/api/now", baseUrl.trim().trimEnd('/')))
 }
 
 /** Water-tank notes typed in the dashboard (pushed to the collector), from /api/events. */
@@ -149,6 +155,8 @@ private fun parseNow(json: JSONObject): NowData {
             airflow = state.stringOrNull("airflow"),
             oscillation = state.stringOrNull("oscillation"),
         ),
+        collectorBatteryPct = json.optJSONObject("collector")?.let { if (it.has("battery_pct") && !it.isNull("battery_pct")) it.getInt("battery_pct") else null },
+        collectorPlugged = json.optJSONObject("collector")?.let { if (it.has("plugged")) it.getBoolean("plugged") else null },
     )
 }
 

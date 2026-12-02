@@ -4,6 +4,8 @@
 
     <!-- Needed to talk to the collector's API over the network (Tailscale). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Diagnose: is a VPN (Tailscale) active? Normal permission, no prompt. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"

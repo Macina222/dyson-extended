@@ -1,6 +1,6 @@
 # Aplikacja Android — plan kolejnych funkcji
 
-Stan na 2 grudnia 2026. Każdy krok jest mały: po każdym da się uruchomić aplikację (▶ Run) i zobaczyć efekt.
+Stan na 2 grudnia 2026 (wieczór). Każdy krok jest mały: po każdym da się uruchomić aplikację (▶ Run) i zobaczyć efekt.
 Zasada danych („podejście C”): proste statystyki liczy Kotlin z lokalnej historii (`HistoryStore`),
 złożone rzeczy z dashboardu przenosimy dopiero, gdy są naprawdę potrzebne.
 
@@ -8,47 +8,93 @@ złożone rzeczy z dashboardu przenosimy dopiero, gdy są naprawdę potrzebne.
 
 | Zakładka / element | Zawartość |
 |---|---|
-| **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
+| **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika + wykres „Severity · 6 h”), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
 | **State** | 7 ustawień oczyszczacza + przewidywania filtra, zbiornika i głębokiego czyszczenia (zgodne z dashboardem, `Predictions.kt`). |
 | **Charts** | Pełna historia z lokalnej kopii, zakresy 6 h – 7 dni, odczyt po dotknięciu, min/średnia/P95/max. |
-| **Reports** | Pusta. |
-| **Settings** (⚙ w prawym górnym rogu) | Pusta strona. |
+| **Reports** | Raport dzienny (Day): wynik dnia, takeaways, KPI, wykresy kołowe, pasek doby, porównanie z poprzednim dniem. Raport tygodniowy (Week). Raport miesięczny (Month): kalendarz, rytm dnia, IJP, epizody. |
+| **Settings** (⚙ w prawym górnym rogu) | Gotowe (etap 1). |
 
-## Krok 0 — porządki (przed nowymi funkcjami)
+## Etap 1 — Settings ✅ (2 grudnia 2026)
 
-- [ ] **Commit** obecnych zmian (zakładka State, przewidywania, czcionka, ⚙, `api.py`, `app.py`).
-- [ ] Sprawdzić na telefonie, czy pierwsze pobranie historii w nowym formacie (`readings_v2.csv`) przeszło i karty Maintenance pokazują te same liczby co dashboard.
+Zrobione: General (motyw, domyślny zakres Charts), objętość pokoju, zakresy komfortu, progi alarmowe,
+reset do domyślnych, Advanced (collector: adres + test, bateria, ponowne pobranie historii; Diagnose setup).
+Ustawienia telefonu są osobne od dashboardu.
 
-## Etap 1 — Settings (fundament dla reszty)
+## Etap 2 — Reports: dzienny, tygodniowy, miesięczny
 
-Teraz progi, objętość pokoju i adres collectora są wpisane na sztywno w kodzie. Kolejne zakładki będą z nich korzystać, więc Settings idą pierwsze.
+Wszystko liczone w Kotlinie z `HistoryStore`, granice dni w strefie Europe/Warsaw. Wykresy zamiast tabel.
 
-1. **Zapisywanie ustawień** w telefonie (Jetpack DataStore): mała klasa `AppSettings` z wartościami domyślnymi z dashboardu (`DEFAULT_SETTINGS` w `app.py`).
-2. **Objętość pokoju** (45 m³) → używana przez kartę *Air changes* w State.
-3. **Progi alarmowe** PM2.5 15 · PM10 45 · VOC 4 · NO₂ 4 · HCHO 0.100 → linie na wykresach w Charts i godziny powyżej progu.
-4. **Zakresy komfortu**: temperatura 19–24 °C, pasmo wilgotności.
-5. **Adres collectora** (dziś `COLLECTOR_URL` w `DysonApi.kt`) + przycisk „Test connection”.
-6. **Informacje o collectorze**: bateria telefonu-collectora (`/api/now` → `collector`), wiek ostatniego odczytu, liczba wierszy w lokalnej kopii, przycisk „Re-download history”.
+### Wspólna góra zakładki
 
-Do decyzji: czy ustawienia mają być wspólne z dashboardem (wysyłane na collector jak notatki), czy osobne dla telefonu. Na start: osobne.
+```
+┌──────────────────────────────────────┐
+│ Reports                           ⚙  │
+│ [  Day  |  Week  |  Month  ]         │  ← SegmentedChoice
+│   ‹   Today, 2 Dec (so far)   ›      │  ← strzałki: poprzedni / następny okres
+└──────────────────────────────────────┘
+```
 
-## Etap 2 — Reports: raport tygodniowy
+Każde porównanie wygląda tak samo: pigułka „▲ 3.2 vs yesterday”, zielona = lepiej, czerwona = gorzej,
+szara = obojętnie (np. temperatura). Dla trwającego okresu („Today so far”) porównanie jest z tymi samymi
+godzinami poprzedniego dnia, żeby nie porównywać 14 h z pełną dobą.
 
-Odpowiednik zakładki *Weekly Report* z dashboardu, liczony w Kotlinie z `HistoryStore`. Wizualnie, nie tabelami.
+### Raport dzienny ✅ (2 grudnia 2026; porównanie „today so far” z tymi samymi godzinami wczoraj — decyzja użytkownika)
 
-1. Wybór tygodnia (ten / poprzedni) jako przyciski Expressive.
-2. **„Typowe poziomy vs limity”**: dla każdego czujnika pasek mediana–P95 na tle progu.
-3. **Godziny powyżej progu dziennie**: słupki na 7 dni.
-4. **Dzienne P95 vs mediana** dla wybranego czujnika.
-5. Krótkie podsumowanie tygodnia: % czasu z dobrą jakością, zmiana względem poprzedniego tygodnia (strzałka ↑↓).
+```
+┌──────────────────────────────────────┐
+│ ◯ 96%   Good air       😄            │  1. Karta wyniku dnia: falisty pierścień = % czasu
+│ ring    ▲ +3 pp vs yesterday         │     w Good, buźka, pigułka porównania
+├──────────────────────────────────────┤
+│ ✦ Instant takeaways                  │  2. 3–5 punktów z ikonami:
+│ (✓) Good for 96% of the day          │     • % czasu Good
+│ (!) Peak PM2.5 41 µg/m³ at 18:20     │     • najwyższy odczyt (czynnik, wartość, godzina)
+│ (☾) Cleanest hour 2 µg/m³ ~04:00     │     • najczystsza godzina PM2.5
+│ (💧) Misted 22% (~5 h)               │     • nawilżanie (% i godziny)
+│ (⚠) 1 h 10 min above PM2.5 limit     │     • czas powyżej progu z Settings
+├──────────────────────────────────────┤
+│ [Avg PM2.5 ▼]   [Avg VOC ▲]          │  3. Siatka 2×2 KPI z pigułkami porównania:
+│ [Climate   – ]  [Mist duty ▲]        │     PM2.5, VOC, temp·wilgotność, nawilżanie
+├──────────────────────────────────────┤
+│  ◔ Time in tier    ◕ Dominant        │  4. Dwa wykresy kołowe obok siebie:
+│  Good 96% (+3)     PM2.5 61%         │     • czas w progach Dysona (Good/Moderate/…)
+│  Moderate 4% (−3)  VOC 30% …         │     • który czynnik dominował (dashboard: „Dominant
+│                                      │       pollution”); legenda z porównaniem do wczoraj
+├──────────────────────────────────────┤
+│ ◔ ◔ ◔ ◔ ◔  PM2.5 PM10 VOC NO₂ HCHO   │  5. Pięć małych pierścieni — udział Good dla
+│                                      │     każdego czujnika („Air quality breakdown”)
+├──────────────────────────────────────┤
+│ 00 ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▆▅▇▇▇▇▇▇▇ 24       │  6. Pasek doby: 24 kafelki godzin w kolorze
+│                                      │     progu — od razu widać, kiedy było źle
+└──────────────────────────────────────┘
+```
 
-## Etap 3 — Reports: raport miesięczny
+### Raport tygodniowy ✅ (2 grudnia 2026; pon–niedz, trwający tydzień vs ten sam odcinek poprzedniego)
 
-1. **Kalendarz PM2.5**: siatka dni miesiąca pokolorowana wg jakości (heatmapa).
-2. **Rytm dnia**: heatmapa godzina × dzień tygodnia.
-3. Najgorsze epizody miesiąca (top 3) z czasem powrotu do normy.
+1. Karta wyniku tygodnia: % Good + porównanie z poprzednim tygodniem.
+2. Instant takeaways tygodnia: najlepszy i najgorszy dzień, suma godzin powyżej progów, trend.
+3. **% Good dzień po dniu**: 7 słupków w kolorach, wczorajszy tydzień jako cień w tle.
+4. **„Typowe poziomy vs limity”**: dla każdego czujnika pasek mediana–P95 na tle progu.
+5. **Godziny powyżej progu dziennie**: słupki skumulowane per czujnik.
+6. Wykres kołowy: dominujący czynnik w tygodniu.
 
-## Etap 4 — Powietrze na zewnątrz
+### Raport miesięczny ✅ (2 grudnia 2026; trwający miesiąc vs te same dni poprzedniego)
+
+1. Karta wyniku miesiąca + porównanie z poprzednim miesiącem.
+2. **Kalendarz PM2.5**: siatka dni w kolorach progów (dotknięcie dnia otwiera jego raport dzienny).
+3. **Rytm dnia**: heatmapa godzina × dzień tygodnia.
+4. **Indeks IJP (0–6)**: wykres kołowy udziału klas (jak w dashboardzie).
+5. Top 3 epizody zanieczyszczeń z czasem powrotu do normy.
+
+### Kolejność budowy
+
+1. Góra zakładki + karta wyniku dnia + porównanie (fundament: liczenie okresów i delty).
+2. Instant takeaways + KPI 2×2.
+3. Komponent wykresu kołowego (Canvas, animowany) → dwa koła + pięć małych pierścieni.
+4. Pasek doby.
+5. Raport tygodniowy (używa tych samych klocków).
+6. Raport miesięczny.
+
+## Etap 3 — Powietrze na zewnątrz
 
 Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 
@@ -56,12 +102,12 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 2. **Prognoza Open-Meteo na 12 h**: najlepsze okno do wietrzenia, ostrzeżenia o burzy, wietrze i smogu (port `build_outdoor_outlook`, te same stałe co `notify.py`).
 3. Na wykresie PM2.5 w Charts: przełącznik „pokaż zewnątrz”.
 
-## Etap 5 — Zdarzenia i notatki
+## Etap 4 — Zdarzenia i notatki
 
 1. **Oś zdarzeń**: wykryte skoki (port `detect_spikes` / `detect_timeline_events`) jako lista z ikonami pod wykresem w Charts.
 2. **Dodawanie notatek z telefonu** („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
 
-## Etap 6 — Dodatki
+## Etap 5 — Dodatki
 
 - **Widżet na ekran główny**: buźka + PM2.5 + stan zbiornika (Jetpack Glance).
 - **Nagłówek z werdyktem** jak w dashboardzie (`build_verdict`): jedno zdanie „co teraz najważniejsze” nad zakładkami.

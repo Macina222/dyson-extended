@@ -45,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,11 +69,13 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import pl.mzych.dysonextended.data.AppSettings
 import pl.mzych.dysonextended.data.HistoryStore
 import pl.mzych.dysonextended.data.Maintenance
 import pl.mzych.dysonextended.data.TankNotes
 import pl.mzych.dysonextended.data.fetchTankNotes
 import pl.mzych.dysonextended.data.predictMaintenance
+import pl.mzych.dysonextended.data.severitySeries
 import pl.mzych.dysonextended.data.History
 import pl.mzych.dysonextended.data.NowData
 import pl.mzych.dysonextended.data.Pollutant
@@ -91,14 +94,31 @@ class NowModel(private val context: Context) {
     /** Filter / water / deep-clean predictions from the local history; null until the first sync. */
     var maintenance by mutableStateOf<Maintenance?>(null)
         private set
+    /** Overall severity over the last 6 h (hero card chart); empty until the history is loaded. */
+    var severity by mutableStateOf<List<Double?>>(emptyList())
+        private set
     /** Last refresh error; null when the last refresh worked. */
     var error by mutableStateOf<String?>(null)
+        private set
+    /** Bumped after every history sync, so Reports knows to recompute. */
+    var historyVersion by mutableIntStateOf(0)
         private set
     /** Bumped by "Try again" to restart the refresh loop right away. */
     var retryCount by mutableIntStateOf(0)
         private set
 
+    /** True while a pull-to-refresh is running (drives the spinner at the top). */
+    var refreshing by mutableStateOf(false)
+        private set
+
     fun retry() { error = null; retryCount++ }
+
+    /** Pull-to-refresh: restart the loop, so it fetches everything right now. */
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        retryCount++
+    }
 
     /** Fetch now, then every 30 s. Old values stay on screen until new ones arrive. */
     suspend fun refreshForever() {
@@ -117,9 +137,12 @@ class NowModel(private val context: Context) {
             runCatching {
                 HistoryStore.sync(context)
                 val rows = HistoryStore.readings(context)
+                severity = withContext(Dispatchers.Default) { severitySeries(rows) }
+                historyVersion++
                 val notes = runCatching { fetchTankNotes() }.getOrDefault(TankNotes())
                 maintenance = withContext(Dispatchers.Default) { predictMaintenance(rows, notes) }
             }
+            refreshing = false
             delay(REFRESH_MS)
         }
     }
@@ -157,14 +180,22 @@ fun NowScreen(model: NowModel, modifier: Modifier = Modifier) {
         // Nothing ever loaded and the collector is unreachable → full error page.
         data == null && error != null -> ErrorMessage(message = error, onRetry = model::retry, modifier = modifier)
         // Otherwise the layout: skeleton while data == null, cached values after that.
-        else -> NowContent(data = data, history = model.history, staleError = error, modifier = modifier)
+        else -> RefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = modifier) {
+            NowContent(data = data, history = model.history, severity = model.severity, staleError = error)
+        }
     }
 }
 
 /** The whole page. [data] == null means "still loading": same layout, shimmering placeholders. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun NowContent(data: NowData?, history: History, staleError: String?, modifier: Modifier = Modifier) {
+private fun NowContent(
+    data: NowData?,
+    history: History,
+    severity: List<Double?>,
+    staleError: String?,
+    modifier: Modifier = Modifier,
+) {
     val loading = data == null
     Column(
         modifier = modifier
@@ -192,18 +223,20 @@ private fun NowContent(data: NowData?, history: History, staleError: String?, mo
             }
         }
 
-        AirQualityCard(data)
+        AirQualityCard(data, severity)
 
         SectionTitle("Climate")
+        // Healthy humidity depends on temperature (dew point 7–12 °C), clipped to the band from Settings.
+        val humComfort = data?.temperatureC?.let { AppSettings.optimalHumidity(it) } ?: AppSettings.humBand
         ComfortPill(
             icon = Icons.Rounded.Thermostat,
             title = "Temperature",
             valueText = data?.temperatureC?.let { "%.1f".format(it) } ?: "—",
             unit = "°C",
             value = data?.temperatureC,
-            comfort = data?.tempComfort ?: (19.0..24.0),
+            comfort = AppSettings.tempComfort,
             scale = 14.0..30.0,
-            comfortText = data?.let { "Comfort %.0f–%.0f °C".format(it.tempComfort.start, it.tempComfort.endInclusive) } ?: " ",
+            comfortText = AppSettings.tempComfort.let { "Comfort %.1f–%.1f °C".format(it.start, it.endInclusive) },
             loading = loading,
         )
         ComfortPill(
@@ -212,10 +245,10 @@ private fun NowContent(data: NowData?, history: History, staleError: String?, mo
             valueText = data?.humidityPct?.let { "%.0f".format(it) } ?: "—",
             unit = "%",
             value = data?.humidityPct,
-            comfort = data?.humidityComfort ?: (40.0..60.0),
+            comfort = humComfort,
             scale = 20.0..80.0,
             comfortText = data?.let {
-                "Optimal %.0f–%.0f %%".format(it.humidityComfort.start, it.humidityComfort.endInclusive) +
+                "Optimal %.0f–%.0f %%".format(humComfort.start, humComfort.endInclusive) +
                     (it.targetHumidityPct?.let { t -> " · target %.0f %%".format(t) } ?: "")
             } ?: " ",
             loading = loading,
@@ -238,38 +271,65 @@ internal fun SectionTitle(text: String) {
 /** Hero card: overall air quality in its tier colour (neutral + loading indicator while waiting). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AirQualityCard(data: NowData?) {
+private fun AirQualityCard(data: NowData?, severity: List<Double?>) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(32.dp),
         colors = if (data == null) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
         else CardDefaults.cardColors(containerColor = hexColor(data.aqiColor), contentColor = Color(0xFF0B1220)),
     ) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Air quality", style = MaterialTheme.typography.titleMedium)
-                if (data == null) {
-                    ShimmerBox(Modifier.padding(vertical = 8.dp).width(150.dp).height(44.dp))
-                    ShimmerBox(Modifier.width(120.dp).height(18.dp))
-                } else {
-                    Text(data.aqiTier, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Dominant:", style = MaterialTheme.typography.bodyLarge)
-                        Icon(
-                            pollutantIcon(data.dominantKey),
-                            contentDescription = null,
-                            modifier = Modifier.padding(start = 6.dp, end = 4.dp).size(20.dp),
-                        )
-                        Text(data.dominantLabel, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Air quality", style = MaterialTheme.typography.titleMedium)
+                    if (data == null) {
+                        ShimmerBox(Modifier.padding(vertical = 8.dp).width(150.dp).height(44.dp))
+                        ShimmerBox(Modifier.width(120.dp).height(18.dp))
+                    } else {
+                        Text(data.aqiTier, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Dominant:", style = MaterialTheme.typography.bodyLarge)
+                            Icon(
+                                pollutantIcon(data.dominantKey),
+                                contentDescription = null,
+                                modifier = Modifier.padding(start = 6.dp, end = 4.dp).size(20.dp),
+                            )
+                            Text(data.dominantLabel, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                 }
+                Box(
+                    Modifier.size(64.dp).background(Color.White.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (data == null) LoadingIndicator(Modifier.size(48.dp))
+                    else Icon(tierFace(data.aqiTier), contentDescription = data.aqiTier, modifier = Modifier.size(40.dp))
+                }
             }
+
+            // Severity over the last 6 h, like the dashboard's Overall AQI card: worst pollutant's
+            // tier score (below 1.0 = Good), from the local history.
             Box(
-                Modifier.size(64.dp).background(Color.White.copy(alpha = 0.28f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (data == null) LoadingIndicator(Modifier.size(48.dp))
-                else Icon(tierFace(data.aqiTier), contentDescription = data.aqiTier, modifier = Modifier.size(40.dp))
+                Modifier
+                    .padding(top = 14.dp, bottom = 8.dp)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LocalContentColor.current.copy(alpha = 0.14f))
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Text("Severity · 6 h", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                Text("Good < 1.0", style = MaterialTheme.typography.labelMedium)
+            }
+            if (data == null || severity.count { it != null } < 2) {
+                ShimmerBox(Modifier.padding(top = 6.dp).fillMaxWidth().height(40.dp), RoundedCornerShape(12.dp))
+            } else {
+                Sparkline(
+                    values = severity,
+                    color = LocalContentColor.current,
+                    guide = 1.0,
+                    minSpan = 0.5,
+                    modifier = Modifier.padding(top = 6.dp).fillMaxWidth().height(40.dp),
+                )
             }
         }
     }
@@ -430,7 +490,7 @@ private fun minChartSpan(key: String): Double = when (key) {
 }
 
 /** A face for the overall tier (names come from TIERS in collector/api.py). */
-private fun tierFace(tier: String): ImageVector = when (tier) {
+internal fun tierFace(tier: String): ImageVector = when (tier) {
     "Good" -> Icons.Rounded.SentimentVerySatisfied
     "Moderate" -> Icons.Rounded.SentimentSatisfied
     "Bad" -> Icons.Rounded.SentimentDissatisfied
@@ -440,7 +500,7 @@ private fun tierFace(tier: String): ImageVector = when (tier) {
     else -> Icons.Rounded.Air
 }
 
-private fun pollutantIcon(key: String): ImageVector = when (key) {
+internal fun pollutantIcon(key: String): ImageVector = when (key) {
     "pm25" -> Icons.Rounded.Grain                 // fine particles
     "pm10" -> Icons.Rounded.BlurOn                // coarser dust
     "voc" -> Icons.Rounded.Science                // chemicals / aerosols

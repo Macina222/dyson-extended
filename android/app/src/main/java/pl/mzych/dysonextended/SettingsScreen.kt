@@ -1,38 +1,451 @@
 package pl.mzych.dysonextended
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import pl.mzych.dysonextended.data.CheckResult
+import pl.mzych.dysonextended.data.CheckStatus
+import pl.mzych.dysonextended.data.runDiagnose
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.MeetingRoom
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import pl.mzych.dysonextended.data.AppSettings
+import pl.mzych.dysonextended.data.HistoryStore
+import pl.mzych.dysonextended.data.ThemeMode
+import pl.mzych.dysonextended.data.testCollector
+import kotlin.math.roundToInt
 
-/** Full-page Settings, opened from the gear button in the top-right corner. */
+private val OK = Color(0xFF22C55E)
+private val BAD = Color(0xFFEF4444)
+private val WARN = Color(0xFFF59E0B)
+
+/** Labels + units of the alert thresholds, in display order. */
+private val THRESHOLD_FIELDS = listOf(
+    Triple("pm25", "PM2.5", "µg/m³"),
+    Triple("pm10", "PM10", "µg/m³"),
+    Triple("voc", "VOC", "index"),
+    Triple("nox", "NO₂", "index"),
+    Triple("hcho", "HCHO", "mg/m³"),
+)
+
+/** Full-page Settings, opened from the gear button in the top-right corner. Changes save at once. */
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit) {
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.safeDrawingPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.safeDrawingPadding()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
                 Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 4.dp))
             }
-            Text(
-                "App settings will live here.",
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(start = 16.dp, top = 8.dp),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()   // keep the focused field above the keyboard
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GeneralSection()
+                RoomSection()
+                ComfortSection()
+                ThresholdSection()
+                OutlinedButton(
+                    onClick = { AppSettings.resetToDefaults() },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Reset to dashboard defaults", modifier = Modifier.padding(start = 8.dp))
+                }
+                AdvancedSection(nowModel)
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }
+
+/** Rounded card with an icon + title on top. */
+@Composable
+private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
+            }
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            content()
+        }
+    }
+}
+
+// --- General -----------------------------------------------------------------------------------
+
+@Composable
+private fun GeneralSection() {
+    SettingsCard(Icons.Rounded.Tune, "General") {
+        Text("Theme", style = MaterialTheme.typography.titleSmall)
+        SegmentedChoice(
+            options = ThemeMode.entries,
+            selected = AppSettings.themeMode,
+            label = { it.label },
+            onSelect = AppSettings::updateThemeMode,
+        )
+        Text("Default chart range", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        SegmentedChoice(
+            options = ChartRange.entries,
+            selected = ChartRange.fromKey(AppSettings.defaultChartRange),
+            label = { it.label },
+            onSelect = { AppSettings.updateDefaultChartRange(it.name) },
+        )
+        Text("Charts opens with this range.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// --- Advanced (collapsed by default) -----------------------------------------------------------
+
+@Composable
+private fun AdvancedSection(nowModel: NowModel) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val motion = MaterialTheme.motionScheme
+    val arrowTurn by animateFloatAsState(if (expanded) 180f else 0f, motion.defaultSpatialSpec(), label = "arrow")
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Icon(Icons.Rounded.Build, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp))
+            Text("Advanced", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp).weight(1f))
+            Icon(Icons.Rounded.ExpandMore, contentDescription = if (expanded) "Collapse" else "Expand",
+                modifier = Modifier.rotate(arrowTurn))
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CollectorSection(nowModel)
+                DiagnoseSection()
+            }
+        }
+    }
+}
+
+// --- Diagnose setup ----------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DiagnoseSection() {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<CheckResult>?>(null) }
+
+    SettingsCard(Icons.Rounded.HealthAndSafety, "Diagnose setup",
+        "Checks every link from this phone to the purifier, like diagnose.py on the PC.") {
+        FilledTonalButton(
+            enabled = !running,
+            onClick = {
+                scope.launch {
+                    running = true
+                    results = runDiagnose(context)
+                    running = false
+                }
+            },
+        ) {
+            if (running) LoadingIndicator(Modifier.size(20.dp))
+            Text(if (running) "Checking…" else if (results == null) "Run diagnose" else "Run again",
+                modifier = Modifier.padding(start = if (running) 8.dp else 0.dp))
+        }
+        results?.forEach { CheckRow(it) }
+    }
+}
+
+@Composable
+private fun CheckRow(r: CheckResult) {
+    val (icon, color) = when (r.status) {
+        CheckStatus.OK -> Icons.Rounded.CheckCircle to OK
+        CheckStatus.WARN -> Icons.Rounded.Warning to WARN
+        CheckStatus.FAIL -> Icons.Rounded.Error to BAD
+        CheckStatus.SKIP -> Icons.Rounded.RemoveCircleOutline to MaterialTheme.colorScheme.outline
+    }
+    Row(Modifier.padding(top = 6.dp)) {
+        Icon(icon, contentDescription = r.status.name, tint = color, modifier = Modifier.size(20.dp).padding(top = 2.dp))
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(r.name, style = MaterialTheme.typography.titleSmall)
+            Text(r.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            r.fix?.let {
+                Text("→ $it", style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+// --- Collector ---------------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CollectorSection(nowModel: NowModel) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf(AppSettings.collectorUrl) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var redownloading by remember { mutableStateOf(false) }
+    var historyCount by remember { mutableStateOf<Int?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { historyCount = HistoryStore.readings(context).size }
+
+    SettingsCard(Icons.Rounded.Router, "Collector", "The phone that logs the purifier, reached over Tailscale.") {
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it; testResult = null },
+            label = { Text("Address") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(
+                enabled = !testing,
+                onClick = {
+                    scope.launch {
+                        testing = true
+                        testResult = runCatching { testCollector(url) }.fold(
+                            onSuccess = { true to "Connected · last reading ${it.ageSeconds} s ago" },
+                            onFailure = { false to (it.message ?: it.javaClass.simpleName) },
+                        )
+                        testing = false
+                    }
+                },
+            ) { Text("Test connection") }
+            Button(
+                enabled = url.trim().trimEnd('/') != AppSettings.collectorUrl,
+                onClick = {
+                    AppSettings.updateCollectorUrl(url)
+                    nowModel.retry()   // fetch from the new address right away
+                },
+            ) { Text("Save") }
+            if (testing) LoadingIndicator(Modifier.size(32.dp))
+        }
+        testResult?.let { (ok, msg) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Error, contentDescription = null,
+                    tint = if (ok) OK else BAD, modifier = Modifier.size(18.dp))
+                Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 6.dp))
+            }
+        }
+
+        // Collector phone battery, from the last /api/now.
+        val d = nowModel.data
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Text(
+                when {
+                    d == null -> "Collector battery: —"
+                    d.collectorBatteryPct == null -> "Collector battery: unknown"
+                    else -> "Collector battery: ${d.collectorBatteryPct}%" +
+                        if (d.collectorPlugged == true) " · charging" else " · on battery"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+
+        // Local copy of the history (Charts + maintenance predictions).
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.CloudDownload, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Text(
+                "Stored on this phone: " + (historyCount?.let { "%,d readings".format(it) } ?: "…"),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 6.dp).weight(1f),
+            )
+        }
+        OutlinedButton(
+            enabled = !redownloading,
+            onClick = {
+                scope.launch {
+                    redownloading = true
+                    runCatching {
+                        HistoryStore.clear(context)
+                        HistoryStore.sync(context) { historyCount = it }
+                    }
+                    historyCount = HistoryStore.readings(context).size
+                    redownloading = false
+                    nowModel.refresh()   // recompute predictions from the fresh copy
+                }
+            },
+        ) {
+            if (redownloading) LoadingIndicator(Modifier.size(20.dp))
+            Text(if (redownloading) "Downloading…" else "Re-download history",
+                modifier = Modifier.padding(start = if (redownloading) 8.dp else 0.dp))
+        }
+    }
+}
+
+// --- Room --------------------------------------------------------------------------------------
+
+@Composable
+private fun RoomSection() {
+    val vol = AppSettings.roomVolumeM3
+    SettingsCard(Icons.Rounded.MeetingRoom, "Room volume", "Used for the air-changes estimate in State.") {
+        Text("%.0f m³".format(vol), style = MaterialTheme.typography.headlineSmall)
+        Slider(
+            value = vol.toFloat(),
+            onValueChange = { AppSettings.updateRoomVolume(it.roundToInt().toDouble()) },
+            valueRange = 10f..150f,
+        )
+        Text("Floor area × ceiling height, e.g. 18 m² × 2.5 m = 45 m³",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// --- Comfort -----------------------------------------------------------------------------------
+
+@Composable
+private fun ComfortSection() {
+    val temp = AppSettings.tempComfort
+    val hum = AppSettings.humBand
+    SettingsCard(Icons.Rounded.Thermostat, "Comfort ranges", "Green zones on Now and the bands in Charts.") {
+        Text("Temperature  %.1f – %.1f °C".format(temp.start, temp.endInclusive), style = MaterialTheme.typography.titleSmall)
+        RangeSlider(
+            value = temp.start.toFloat()..temp.endInclusive.toFloat(),
+            onValueChange = { r ->
+                // 0.5 °C steps
+                fun half(v: Float) = (v * 2).roundToInt() / 2.0
+                AppSettings.updateTempComfort(half(r.start)..half(r.endInclusive))
+            },
+            valueRange = 14f..30f,
+        )
+        Text("Healthy humidity band  %.0f – %.0f %%".format(hum.start, hum.endInclusive), style = MaterialTheme.typography.titleSmall)
+        RangeSlider(
+            value = hum.start.toFloat()..hum.endInclusive.toFloat(),
+            onValueChange = { r -> AppSettings.updateHumBand(r.start.roundToInt().toDouble()..r.endInclusive.roundToInt().toDouble()) },
+            valueRange = 20f..80f,
+        )
+        Text("The optimal humidity on Now follows the temperature (dew point 7–12 °C) and stays inside this band.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// --- Alert thresholds --------------------------------------------------------------------------
+
+@Composable
+private fun ThresholdSection() {
+    SettingsCard(Icons.Rounded.NotificationsActive, "Alert thresholds",
+        "Dashed limit lines and \"Above limit\" time in Charts.") {
+        THRESHOLD_FIELDS.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (key, label, unit) -> ThresholdField(key, label, unit, Modifier.weight(1f)) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Number field; saved as soon as it holds a valid positive number. */
+@Composable
+private fun ThresholdField(key: String, label: String, unit: String, modifier: Modifier = Modifier) {
+    // The field keeps its own text while typing ("12." is fine); only a reset refills it.
+    var text by remember(AppSettings.resetCount) { mutableStateOf(formatThreshold(AppSettings.thresholds.getValue(key))) }
+    val value = text.replace(',', '.').toDoubleOrNull()
+    val valid = value != null && value > 0
+    OutlinedTextField(
+        value = text,
+        onValueChange = {
+            text = it
+            it.replace(',', '.').toDoubleOrNull()?.takeIf { v -> v > 0 }?.let { v -> AppSettings.updateThreshold(key, v) }
+        },
+        label = { Text(label) },
+        suffix = { Text(unit, style = MaterialTheme.typography.bodySmall) },
+        isError = !valid,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier,
+    )
+}
+
+private fun formatThreshold(v: Double): String =
+    if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else v.toString()

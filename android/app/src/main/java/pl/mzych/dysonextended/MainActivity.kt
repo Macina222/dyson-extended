@@ -31,14 +31,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import android.graphics.Color
+import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import pl.mzych.dysonextended.data.AppSettings
+import pl.mzych.dysonextended.data.ThemeMode
 import pl.mzych.dysonextended.ui.theme.DysonExtendedTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        AppSettings.init(applicationContext)   // load saved settings before the first screen draws
         setContent {
-            DysonExtendedTheme {
+            val dark = when (AppSettings.themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            // Status / navigation bar icons must match the app's theme, not the phone's.
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            DysonExtendedTheme(darkTheme = dark) {
                 DysonApp()
             }
         }
@@ -66,7 +82,7 @@ fun DysonApp() {
         label = "settings page",
     ) { showSettings ->
         if (showSettings) {
-            SettingsScreen(onBack = { settingsOpen = false })
+            SettingsScreen(nowModel = nowModel, onBack = { settingsOpen = false })
         } else {
             MainTabs(
                 currentTab = currentTab,
@@ -114,7 +130,7 @@ private fun MainTabs(
                     AppTab.NOW -> NowScreen(nowModel)
                     AppTab.STATE -> StateScreen(nowModel)
                     AppTab.CHARTS -> ChartsScreen()
-                    AppTab.REPORTS -> PlaceholderScreen("Reports", "Weekly and monthly reports will live here.")
+                    AppTab.REPORTS -> ReportsScreen(nowModel)
                 }
             }
             // Like the account picture in Google apps: always in the top-right corner, on every tab.
