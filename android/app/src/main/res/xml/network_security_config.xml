@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The collector serves plain http:// on port 8000. Allow that ONLY for the collector's
+     Tailscale address (the Tailscale tunnel itself is encrypted); everything else stays https-only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.109.88.89</domain>
+    </domain-config>
+</network-security-config>

@@ -41,6 +41,9 @@ CUTOFFS = {
 LABELS = {"pm25": "PM2.5", "pm10": "PM10", "voc": "VOC (LZO)", "nox": "NO2", "hcho": "HCHO"}
 UNITS = {"pm25": "µg/m³", "pm10": "µg/m³", "voc": "index", "nox": "index", "hcho": "mg/m³"}
 
+# Temperature comfort band shown by clients (mirrors the dashboard's default "Temp comfort" setting).
+TEMP_COMFORT = (19.0, 24.0)
+
 IDLE_CLSC = {"", "NONE", "OFF", "CLNO", "CLCM", "INV", "NAN"}
 
 # Collector phone battery via Termux:API (app + `pkg install termux-api`). Cached because the
@@ -211,6 +214,7 @@ def build_now_payload() -> dict:
             "unit": UNITS[k],
             "tier": t_name,
             "color": t_col,
+            "good_below": CUTOFFS[k][0],  # upper edge of the "Good" tier — handy as a chart guide line
         }
         if sc > top_score:
             top_score, top_key, top_tier = sc, k, max(t_idx, 0)
@@ -251,6 +255,7 @@ def build_now_payload() -> dict:
             "temp_c": t_c,
             "humidity_pct": last["humidity_pct"],
             "optimal_humidity_range": opt_rh,
+            "temp_comfort_range": list(TEMP_COMFORT),
             "target_humidity_pct": last["rect"] if haut_on else last["humt"],
         },
         "state": {
@@ -391,8 +396,8 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.dumps(build_now_payload()).encode("utf-8")
                 self._send(200, payload, "application/json; charset=utf-8")
             elif parsed.path == "/api/history":
-                hours = int(qs.get("hours", ["6"])[0])
-                step = int(qs.get("step", ["2"])[0])
+                hours = min(max(int(qs.get("hours", ["6"])[0]), 1), 72)
+                step = min(max(int(qs.get("step", ["2"])[0]), 1), 60)
                 payload = json.dumps(build_history_payload(hours, step)).encode("utf-8")
                 self._send(200, payload, "application/json; charset=utf-8")
             elif parsed.path in ("/", "/index.html"):

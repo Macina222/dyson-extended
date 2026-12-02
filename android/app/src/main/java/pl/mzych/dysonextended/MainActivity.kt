@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -72,28 +70,12 @@ fun DysonApp() {
             modifier = Modifier.padding(innerPadding),
         ) { tab ->
             when (tab) {
-                AppTab.NOW -> Greeting(name = "Dyson Extended")
+                AppTab.NOW -> NowScreen()
                 AppTab.CHARTS -> PlaceholderScreen("Charts", "Air quality charts will live here.")
                 AppTab.REPORTS -> PlaceholderScreen("Reports", "Weekly and monthly reports will live here.")
                 AppTab.SETTINGS -> PlaceholderScreen("Settings", "App settings will live here.")
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.padding(16.dp)) {
-        Text(
-            text = "Welcome to $name!",
-            style = MaterialTheme.typography.headlineMedium
-        )
-        Text(
-            text = "Your air purifier at a glance",
-            style = MaterialTheme.typography.bodyLarge
-        )
-        LoadingIndicator()
     }
 }
 
