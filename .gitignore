@@ -31,3 +31,4 @@ __pycache__/
 *.swo
 *~
 .DS_Store
+/assets/logo.svg

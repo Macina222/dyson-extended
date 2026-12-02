@@ -433,6 +433,10 @@ st.markdown(
     code, pre, .stCode {
         font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace !important;
     }
+    /* Less empty space above the app header */
+    [data-testid="stMainBlockContainer"], .block-container { padding-top: 2.6rem !important; }
+    [data-testid="stHeader"] { background: transparent !important; }
+    .dx-logo svg { height: 30px; width: auto; display: block; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -3762,6 +3766,157 @@ def render_notifications_settings() -> None:
             (b3.success if msg[0] == "ok" else b3.error)(msg[1])
 
 
+LOGO_FILE = Path(__file__).with_name("assets") / "logo.svg"  # optional; drop your own SVG here
+
+
+def _logo_html() -> tuple[str, bool]:
+    """(html, is_custom): user-supplied SVG logo if present, otherwise a neutral fan mark."""
+    try:
+        raw = LOGO_FILE.read_text(encoding="utf-8")
+        raw = re.sub(r"<\?xml[^>]*\?>|<!DOCTYPE[^>]*>|<!--.*?-->", "", raw, flags=re.S).strip()
+        raw = re.sub(r"<script.*?</script>", "", raw, flags=re.S | re.I)  # never inline scripts
+        # Illustrator exports carry a <style> (e.g. .st0{fill:#231F20}) that would leak into the page
+        # and paint the logo near-black on the dark theme: drop it and draw in the text color instead.
+        raw = re.sub(r"<style.*?</style>", "", raw, flags=re.S | re.I)
+        raw = re.sub(r'\s(?:class|style)="[^"]*"', "", raw)
+        raw = re.sub(r'\sfill="(?!none)[^"]*"', ' fill="currentColor"', raw)
+        raw = re.sub(r"<svg\b", '<svg fill="currentColor"', raw, count=1)
+        if raw.startswith("<svg"):
+            return f'<span class="dx-logo" style="color:#E6EDF7;">{raw}</span>', True
+    except OSError:
+        pass
+    return ((
+        '<span style="width:38px; height:38px; border-radius:11px; display:inline-flex; align-items:center; '
+        'justify-content:center; background:linear-gradient(135deg,#2DD4BF33,#38BDF822); color:#2DD4BF; '
+        f'border:1px solid #2DD4BF55;">{svg("fan", 22)}</span>'
+    ), False)
+
+
+def build_verdict(df: pd.DataFrame, cfg: dict) -> list[tuple[str, str]]:
+    """Short status phrases, most urgent first: [(level, icon, html)], level ∈ danger/warn/good/info.
+
+    Icons match the cards they summarise (shield = Overall AQI, tank, filter, outdoor).
+    """
+    last = df.iloc[-1]
+    parts: list[tuple[int, str, str, str]] = []  # (priority, level, icon, html)
+
+    # Indoor air: worst pollutant by Dyson severity
+    scores = []
+    for col in CORE_POLLUTANTS:
+        val = float(last[col]) if pd.notna(last.get(col)) else np.nan
+        t_idx, sc = severity_score(val, col)
+        scores.append((sc, t_idx, col, val))
+    sc, t_idx, col, val = max(scores)
+    if t_idx >= 0:
+        tier = TIERS[t_idx][0].lower()
+        if t_idx == 0:
+            parts.append((5, "good", "shield", f"air inside is <b>{tier}</b>"))
+        else:
+            unit = UNITS[col] if col not in ("voc_app", "nox_app") else "idx"
+            val_s = f"{val:.3f}" if col == "hcho_app" else f"{val:.1f}" if col in ("voc_app", "nox_app") else f"{val:.0f}"
+            parts.append((1, "danger" if t_idx >= 2 else "warn", "shield", f"air inside is <b>{tier}</b> — {SHORT_NAMES[col]} {val_s} {unit}"))
+
+    # Water tank
+    try:
+        wt = predict_water_tank(df)
+        if wt["status"] in ("Tank empty", "Tank removed") or wt["status"].startswith("Alert"):
+            parts.append((0, "danger", "tank", "<b>Put the water tank back</b>" if wt["status"] == "Tank removed" else "<b>Refill the water tank now</b>"))
+        elif wt["status"] == "OK":
+            head = wt["headline"]
+            text = head[0].lower() + head[1:] if head.startswith("Refill") else f"water: {head}"
+            lvl = "warn" if wt["pct"] <= 20 else "info"
+            parts.append((2 if lvl == "warn" else 6, lvl, "tank", text.replace("Refill ~", "refill water ~").replace("refill ~", "refill water ~")))
+    except Exception:
+        pass
+
+    # Filter
+    try:
+        flt = predict_filter_life(df)
+        if flt.get("valid"):
+            when = pd.Timestamp(flt["est_date"]).strftime("%d %b")
+            if flt["pct"] <= 10:
+                parts.append((3, "warn", "filter", f"filter at <b>{flt['pct']:.0f}%</b>, replace by ~{when}"))
+            else:
+                parts.append((8, "info", "filter", f"filter good until ~{when}"))
+    except Exception:
+        pass
+
+    # Outdoor
+    try:
+        outdoor = fetch_outdoor_warsaw(cfg["outdoor_lat"], cfg["outdoor_lon"])
+        in_pm = float(last["pm25_app"]) if pd.notna(last.get("pm25_app")) else None
+        vent = evaluate_ventilation(in_pm, outdoor, cfg["dew_comfort"])
+        if outdoor and outdoor.get("pm25") is not None:
+            advice = {
+                "Keep closed (recirculate)": "keep windows closed",
+                "Ventilation recommended": "good time to air",
+                "Brief airing OK": "brief airing OK",
+            }.get(vent["label"], vent["label"].lower())
+            lvl = "good" if advice == "good time to air" else "info"
+            parts.append((7, lvl, "outdoor", f"outside {outdoor['pm25']:.0f} µg/m³, {advice}"))
+    except Exception:
+        pass
+
+    parts.sort(key=lambda p: p[0])
+    out = [(lvl, icon, html) for _, lvl, icon, html in parts]
+    if out:  # sentence case
+        lvl0, ic0, h0 = out[0]
+        idx = 3 if h0.startswith("<b>") else 0
+        out[0] = (lvl0, ic0, h0[:idx] + h0[idx].upper() + h0[idx + 1:])
+    return out
+
+
+def app_header_html(df: pd.DataFrame, cfg: dict) -> str:
+    last = df.iloc[-1]
+    age_min = (pd.Timestamp.now(tz=TIMEZONE) - df.index[-1]).total_seconds() / 60
+    if age_min <= 5:
+        st_lbl, st_col = "Connected", "#22C55E"
+    elif age_min <= 30:
+        st_lbl, st_col = "Delayed", "#F59E0B"
+    else:
+        st_lbl, st_col = "Offline", "#EF4444"
+    age_txt = "just now" if age_min < 1.5 else (f"{age_min:.0f} min ago" if age_min < 120 else f"{age_min / 60:.1f} h ago")
+    pwr = fmt_raw(last.get("fpwr"))
+    fan = fmt_raw(last.get("fnsp"))
+    dev_txt = f"Purifier {pwr}" + (f" · fan {fan.lstrip('0') or fan}" if pwr == "ON" else "")
+
+    colors = {"danger": "#F87171", "warn": "#FBBF24", "good": "#4ADE80", "info": "#E6EDF7"}
+    verdict = "".join(
+        f"<span style='display:inline-flex; align-items:center; gap:6px; margin:2px 16px 2px 0; color:{colors[lvl]}; white-space:nowrap;'>"
+        f"<span style='display:inline-flex; opacity:0.85;'>{svg(icon, 15)}</span><span>{html}</span></span>"
+        for lvl, icon, html in build_verdict(df, cfg)
+    )
+    logo, custom_logo = _logo_html()
+    # A wordmark logo already says "dyson", so only the accent word follows it.
+    title = '<span style="color:#2DD4BF;">Extended</span>' if custom_logo else 'Dyson <span style="color:#2DD4BF;">Extended</span>'
+    pulse = (
+        f"<span style='position:relative; width:10px; height:10px; display:inline-block;'>"
+        f"<span style='position:absolute; inset:0; border-radius:50%; background:{st_col}; opacity:0.35; transform:scale(1.9);'></span>"
+        f"<span style='position:absolute; inset:0; border-radius:50%; background:{st_col};'></span></span>"
+    )
+    return f"""
+    <div style="display:flex; align-items:center; gap:22px; flex-wrap:wrap; padding:14px 18px; margin:0 0 6px 0;
+                border-radius:16px; border:1px solid rgba(255,255,255,0.08);
+                background:linear-gradient(100deg, rgba(45,212,191,0.07), rgba(56,189,248,0.03) 45%, rgba(255,255,255,0.015));">
+        <div style="display:flex; align-items:center; gap:12px; flex:0 0 auto;">
+            {logo}
+            <div>
+                <div style="font-size:1.25rem; font-weight:800; letter-spacing:0.01em; line-height:1.1;">{title}</div>
+                <div style="font-size:0.72rem; opacity:0.55; margin-top:2px;">Purifier Humidify+Cool Formaldehyde · PH2</div>
+            </div>
+        </div>
+        <div style="flex:1 1 380px; min-width:260px; font-size:0.95rem; font-weight:500; line-height:1.45;
+                    padding-left:22px; border-left:1px solid rgba(255,255,255,0.08);">{verdict or "—"}</div>
+        <div style="flex:0 0 auto; text-align:right;">
+            <div style="display:inline-flex; align-items:center; gap:9px; padding:5px 12px; border-radius:999px;
+                        background:{st_col}1A; border:1px solid {st_col}55; color:{st_col}; font-weight:700; font-size:0.82rem;">
+                {pulse}{st_lbl}
+            </div>
+            <div style="font-size:0.7rem; opacity:0.55; margin-top:5px;">Updated {age_txt} · {dev_txt}</div>
+        </div>
+    </div>"""
+
+
 def render_settings_tab() -> None:
     """Global settings; every change is written to SETTINGS_FILE right away."""
     section_header("sliders", "Settings", f"Saved automatically to <code>~/{SETTINGS_FILE.relative_to(Path.home())}</code>")
@@ -3932,6 +4087,7 @@ def dashboard():
 
     init_settings_state()
 
+    header_slot = st.container()  # filled after the settings are read, but shown above the tabs
     tab_overview, tab_charts, tab_weekly, tab_monthly, tab_settings = st.tabs(
         ["Overview", "Charts & Deep Dive", "Weekly Report", "Monthly Report", "Settings"]
     )
@@ -3946,6 +4102,8 @@ def dashboard():
     win_choice = cfg["sparkline_window"]
     room_vol = cfg["room_volume_m3"]
     spike_thresholds = {col: cfg[f"thr_{col}"] for col, *_ in SPIKE_THRESHOLD_FIELDS}
+    with header_slot:
+        render_html(app_header_html(df, cfg))
 
     # ==========================================================================
     # TAB 1: OVERVIEW (RIGHT NOW + CURRENT STATE + 24H QUICK SUMMARY)
