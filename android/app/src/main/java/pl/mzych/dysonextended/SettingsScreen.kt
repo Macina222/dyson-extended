@@ -8,6 +8,24 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.ui.platform.LocalUriHandler
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.runtime.LaunchedEffect
+import pl.mzych.dysonextended.data.GiosStation
+import pl.mzych.dysonextended.data.nearestStation
+import java.util.Locale
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HealthAndSafety
@@ -124,7 +142,9 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit) {
                     Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text("Reset to dashboard defaults", modifier = Modifier.padding(start = 8.dp))
                 }
+                HomeLocationSection()
                 AdvancedSection(nowModel)
+                AboutSection()
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -173,6 +193,126 @@ private fun GeneralSection() {
         )
         Text("Charts opens with this range.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// --- Home location (for the Tips tab) ----------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HomeLocationSection() {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var station by remember { mutableStateOf<GiosStation?>(null) }
+    var stationFailed by remember { mutableStateOf(false) }
+    val lat = AppSettings.homeLat
+    val lon = AppSettings.homeLon
+
+    // Nearest GIOŚ station for the saved location (refreshes when the location changes).
+    LaunchedEffect(lat, lon) {
+        stationFailed = false
+        station = runCatching { nearestStation(lat, lon) }.getOrNull()
+        stationFailed = station == null
+    }
+
+    fun readLocation() {
+        scope.launch {
+            if (!isLocationOn(context)) {
+                message = "Location is off on this phone — turn it on in quick settings, then try again."
+                return@launch
+            }
+            busy = true
+            val loc = runCatching { currentLocationOnce(context) }.getOrNull()
+            if (loc != null) {
+                AppSettings.updateHomeLocation(loc.latitude, loc.longitude, fromPhone = true)
+                message = "Saved — the Tips tab now uses this place."
+            } else {
+                message = "Couldn't get the location — kept the previous one."
+            }
+            busy = false
+        }
+    }
+    // Asks for approximate location only when the button is tapped.
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) readLocation() else message = "Location permission denied — kept the previous one."
+    }
+
+    SettingsCard(Icons.Rounded.Home, "Home location", "Outdoor air and weather on the Tips tab are for this place.") {
+        Text(
+            "%.3f, %.3f · %s".format(Locale.ENGLISH, lat, lon, if (AppSettings.homeFromPhone) "set from this phone" else "default (Warsaw)"),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Sensors, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp))
+            Text(
+                when {
+                    station != null -> "Nearest GIOŚ station: ${station!!.name} · ${"%.1f".format(station!!.km)} km"
+                    stationFailed -> "Nearest GIOŚ station: unavailable (no connection?)"
+                    else -> "Nearest GIOŚ station: …"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(enabled = !busy, onClick = { permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("Use my current location", modifier = Modifier.padding(start = 8.dp))
+            }
+            if (busy) LoadingIndicator(Modifier.size(28.dp))
+        }
+        Text("Tap this while you're at home.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(enabled = !busy && AppSettings.homeFromPhone, onClick = {
+            AppSettings.resetHomeLocation()
+            message = "Back to the default (Warsaw)."
+        }) { Text("Reset to default") }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+// --- About -------------------------------------------------------------------------------------
+
+private const val GITHUB_URL = "https://github.com/Macina222/dyson-extended"
+
+@Composable
+private fun AboutSection() {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    // Version from the app's build settings (versionName in app/build.gradle.kts).
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+    SettingsCard(Icons.Rounded.Info, "About") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Air, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(28.dp))
+            }
+            Column(Modifier.padding(start = 12.dp)) {
+                Text("Dyson Extended", style = MaterialTheme.typography.titleLarge)
+                Text("Version $version", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text(
+            "Live air quality, history and reports for a Dyson Purifier Humidify+Cool Formaldehyde (PH2). " +
+                "A phone at home logs the purifier every minute over local MQTT; this app and the desktop " +
+                "dashboard read it over Tailscale. Hobby project, not affiliated with Dyson.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FilledTonalButton(onClick = { uriHandler.openUri(GITHUB_URL) }) {
+            Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("Source code on GitHub", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
     }
 }
 

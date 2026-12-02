@@ -19,6 +19,8 @@ enum class ThemeMode(val label: String) { SYSTEM("Device"), LIGHT("Light"), DARK
 object AppSettings {
     const val DEFAULT_URL = "http://100.109.88.89:8000"
     const val DEFAULT_ROOM_M3 = 45.0
+    const val DEFAULT_HOME_LAT = 52.1653
+    const val DEFAULT_HOME_LON = 21.0903
     val DEFAULT_THRESHOLDS = mapOf("pm25" to 15.0, "pm10" to 45.0, "voc" to 4.0, "nox" to 4.0, "hcho" to 0.100)
     val DEFAULT_TEMP_COMFORT = 19.0..24.0
     val DEFAULT_HUM_BAND = 30.0..60.0           // HUM_FLOOR / HUM_CEIL
@@ -32,6 +34,14 @@ object AppSettings {
     var defaultChartRange by mutableStateOf("H24")
         private set
     var collectorUrl by mutableStateOf(DEFAULT_URL)
+        private set
+    /** The flat's location for the Tips tab (set once in Settings; default = the dashboard's OUTDOOR_LAT/LON). */
+    var homeLat by mutableStateOf(DEFAULT_HOME_LAT)
+        private set
+    var homeLon by mutableStateOf(DEFAULT_HOME_LON)
+        private set
+    /** true once the user saved the phone's position as home. */
+    var homeFromPhone by mutableStateOf(false)
         private set
     var roomVolumeM3 by mutableStateOf(DEFAULT_ROOM_M3)
         private set
@@ -50,6 +60,9 @@ object AppSettings {
         themeMode = ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM
         defaultChartRange = prefs.getString("chart_range", null) ?: "H24"
         collectorUrl = prefs.getString("collector_url", null) ?: DEFAULT_URL
+        homeLat = prefs.double("home_lat", DEFAULT_HOME_LAT)
+        homeLon = prefs.double("home_lon", DEFAULT_HOME_LON)
+        homeFromPhone = prefs.getBoolean("home_from_phone", false)
         roomVolumeM3 = prefs.double("room_m3", DEFAULT_ROOM_M3)
         thresholds = DEFAULT_THRESHOLDS.mapValues { (k, v) -> prefs.double("thr_$k", v) }
         tempComfort = prefs.double("temp_lo", DEFAULT_TEMP_COMFORT.start)..prefs.double("temp_hi", DEFAULT_TEMP_COMFORT.endInclusive)
@@ -65,6 +78,15 @@ object AppSettings {
         defaultChartRange = key
         prefs.edit().putString("chart_range", key).apply()
     }
+
+    fun updateHomeLocation(lat: Double, lon: Double, fromPhone: Boolean) {
+        homeLat = lat
+        homeLon = lon
+        homeFromPhone = fromPhone
+        prefs.edit().putDouble("home_lat", lat).putDouble("home_lon", lon).putBoolean("home_from_phone", fromPhone).apply()
+    }
+
+    fun resetHomeLocation() = updateHomeLocation(DEFAULT_HOME_LAT, DEFAULT_HOME_LON, fromPhone = false)
 
     fun updateCollectorUrl(url: String) {
         collectorUrl = url.trim().trimEnd('/')

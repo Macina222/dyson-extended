@@ -47,3 +47,5 @@ android/.cxx/
 *.aab
 *.keystore
 *.jks
+
+.superpowers/

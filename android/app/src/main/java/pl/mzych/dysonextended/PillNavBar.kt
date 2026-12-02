@@ -11,12 +11,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,9 +38,16 @@ import androidx.compose.ui.unit.dp
 // The tabs of the app: label + icon.
 enum class AppTab(val label: String, val icon: ImageVector) {
     NOW("Now", Icons.Rounded.Air),
+    TIPS("Tips", Icons.Rounded.Star),     // screen title "Recommendations"
     STATE("State", Icons.Rounded.Tune),
     CHARTS("Charts", Icons.Rounded.ShowChart),
     REPORTS("Reports", Icons.Rounded.Assessment),
+}
+
+/** Empty space at the end of each tab's scrolling column: room for the floating pill + system bar. */
+@Composable
+fun BottomBarSpacer() {
+    Spacer(Modifier.navigationBarsPadding().height(84.dp))
 }
 
 // Floating pill-shaped bar: the active tab is a filled pill with icon + label,

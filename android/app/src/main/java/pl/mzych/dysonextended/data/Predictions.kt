@@ -30,7 +30,16 @@ data class MaintenanceInfo(
     val colorHex: String,
     val headline: String,
     val detail: String,
+    /** "How is this worked out?" lines shown when the card is opened, with the real numbers. */
+    val how: List<HowLine> = emptyList(),
 )
+
+/** Kind of explanation line — picks its icon: where the data comes from, the method, the numbers, a note. */
+enum class HowKind { SOURCE, METHOD, NUMBERS, NOTE }
+
+data class HowLine(val kind: HowKind, val text: String)
+
+private const val SAME_AS_DASHBOARD = "Same calculation as the dashboard on the PC."
 
 data class Maintenance(
     val filter: MaintenanceInfo?,   // null → no filter data logged
@@ -74,6 +83,7 @@ private fun List<Reading>.hoursWhere(from: Int, to: Int, pred: (Reading) -> Bool
 private fun fmtDate(epochSec: Long): String = DATE.format(Instant.ofEpochSecond(epochSec).atZone(ZONE))
 private fun f0(v: Double) = "%.0f".format(v)
 private fun f1(v: Double) = "%.1f".format(v)
+private fun f2(v: Double) = "%.2f".format(v)
 
 /** Positions (row indexes) where [value] is not null, after the last reset (a jump up > [resetJump]). */
 private fun List<Reading>.seriesSinceReset(resetJump: Double, value: (Reading) -> Double?): List<Int> {
@@ -105,21 +115,28 @@ private fun predictFilterLife(rows: List<Reading>): MaintenanceInfo? {
 
     val hoursPerPct: Double
     val mode: String
+    val methodText: String
     when {
         levels.size >= 3 -> {
             val onH = rows.hoursWhere(firstSeen(levels[1]), firstSeen(levels.last())) { it.powerOn }
             val dropped = levels[1] - levels.last()
             hoursPerPct = max(onH / dropped, 1.0)
             mode = "Calibrated"
+            methodText = "Measured on your purifier: it lost ${f0(dropped)} % of filter life over ${f0(onH)} h of running " +
+                "→ ${f1(hoursPerPct)} running hours per 1 %."
         }
         levels.size == 2 -> {
             val onH = rows.hoursWhere(s.first(), firstSeen(levels.last())) { it.powerOn }
             hoursPerPct = max(onH, baselineHoursPerPct)
             mode = "Calibrating"
+            methodText = "Only one 1 % step seen so far (${f0(onH)} h of running for it) → ${f1(hoursPerPct)} h per 1 % " +
+                "(never less than the rated ${f1(baselineHoursPerPct)} h). Gets more exact after the next step."
         }
         else -> {
             hoursPerPct = baselineHoursPerPct
             mode = "Baseline model"
+            methodText = "No 1 % step seen yet, so Dyson's rated life is used: 4,380 running hours → " +
+                "${f1(baselineHoursPerPct)} h per 1 %."
         }
     }
 
@@ -138,6 +155,16 @@ private fun predictFilterLife(rows: List<Reading>): MaintenanceInfo? {
         },
         headline = "Replace ~$estDate (${f0(remDays)}d / ${f0(remHours)}h)",
         detail = "$runtimeNote · $mode",
+        how = listOf(
+            HowLine(HowKind.SOURCE, "Filter life % is reported by the purifier itself; the collector logs it every minute. " +
+                "It counts down in whole 1 % steps."),
+            HowLine(HowKind.METHOD, methodText),
+            HowLine(HowKind.NUMBERS, "${f0(currentPct)} % left × ${f1(hoursPerPct)} h = ${f0(remHours)} running hours."),
+            HowLine(HowKind.NUMBERS, if (dailyOnHours >= 0.5)
+                "It runs ${f1(dailyOnHours)} h a day on average (since the last filter change) → ${f0(remDays)} days → ~$estDate."
+            else "It ran very little so far, so 12 h a day is assumed → ${f0(remDays)} days → ~$estDate."),
+            HowLine(HowKind.NOTE, SAME_AS_DASHBOARD),
+        ),
     )
 }
 
@@ -169,6 +196,11 @@ private fun predictDeepClean(rows: List<Reading>): MaintenanceInfo {
             colorHex = "#38BDF8",
             headline = "Cleaning (~$finish) · $remMin min left",
             detail = "Stage: $stage$cycleNote",
+            how = listOf(
+                HowLine(HowKind.SOURCE, "A deep clean is running: the purifier counts down its own minutes left " +
+                    "and reports the stage ($stage)."),
+                HowLine(HowKind.NUMBERS, "$remMin min left → done around $finish."),
+            ),
         )
     }
 
@@ -184,17 +216,31 @@ private fun predictDeepClean(rows: List<Reading>): MaintenanceInfo {
 
     val levels = s.map { rows[it].cltr!! }.distinct().sortedDescending()
     fun firstT(level: Double) = rows[s.first { rows[it].cltr == level }].t
+    var methodText = ""
     fun calibrated(firstVal: Double, lastVal: Double): Pair<Double, String> {
         val wallHours = (firstT(lastVal) - firstT(firstVal)) / 3600.0
         val dropped = firstVal - lastVal
-        return if (dropped > 0 && wallHours > 0) wallHours / dropped to "Calibrated (${f0(dropped)}h drop)"
-        else 1.0 / max(dailyMist / 24.0, 0.01) to "Duty-cycle estimate"
+        return if (dropped > 0 && wallHours > 0) {
+            methodText = "Measured: the counter went down ${f0(dropped)} h while ${f0(wallHours)} h of real time passed " +
+                "→ ${f1(wallHours / dropped)} real hours per counter hour."
+            wallHours / dropped to "Calibrated (${f0(dropped)}h drop)"
+        } else {
+            methodText = "Misting ${f1(dailyMist)} h a day → ${f1(1.0 / max(dailyMist / 24.0, 0.01))} real hours per counter hour."
+            1.0 / max(dailyMist / 24.0, 0.01) to "Duty-cycle estimate"
+        }
     }
     val (wallPerCltrHour, mode) = when {
         levels.size >= 3 -> calibrated(levels[1], levels.last())
         levels.size == 2 -> calibrated(levels[0], levels.last())
-        dailyMist >= 0.5 -> 1.0 / (dailyMist / 24.0) to "Duty-cycle (${f1(dailyMist)}h/d)"
-        else -> 2.0 to "Baseline (12h/d assumed)"
+        dailyMist >= 0.5 -> {
+            methodText = "The counter hasn't moved yet: misting ${f1(dailyMist)} h a day → " +
+                "${f1(1.0 / (dailyMist / 24.0))} real hours per counter hour."
+            1.0 / (dailyMist / 24.0) to "Duty-cycle (${f1(dailyMist)}h/d)"
+        }
+        else -> {
+            methodText = "Little misting logged yet, so 12 h of misting a day is assumed (2 real hours per counter hour)."
+            2.0 to "Baseline (12h/d assumed)"
+        }
     }
 
     val remWallHours = min(currentH * wallPerCltrHour, 24.0 * 3650.0)
@@ -213,6 +259,13 @@ private fun predictDeepClean(rows: List<Reading>): MaintenanceInfo {
         },
         headline = "Clean ~$estDate (${f0(remDays)}d / ${f0(currentH)}h mist)",
         detail = "$mode · ${f1(dailyMist)}h mist/day",
+        how = listOf(
+            HowLine(HowKind.SOURCE, "The purifier counts down misting hours to its next deep clean: ${f0(currentH)} of a " +
+                "${f0(cycleTotal)} h cycle left. It only moves while the humidifier mists."),
+            HowLine(HowKind.METHOD, methodText),
+            HowLine(HowKind.NUMBERS, "${f0(currentH)} h × ${f1(wallPerCltrHour)} = ${f0(remWallHours)} h ≈ ${f0(remDays)} days → ~$estDate."),
+            HowLine(HowKind.NOTE, SAME_AS_DASHBOARD),
+        ),
     )
 }
 
@@ -270,6 +323,19 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
     val cycleStart = refills.lastOrNull()?.let(::firstAtOrAfter) ?: 0
     val usedMist = rows.hoursWhere(cycleStart, last) { it.misting }
 
+    val source = HowLine(HowKind.SOURCE, "This model reports \"tank empty\" and \"tank removed\" as warnings; " +
+        "misting time comes from the purifier's \"mist active\" state. Both are logged every minute.")
+    val method = HowLine(HowKind.METHOD, if (calibrated.isNotEmpty())
+        "One tank lasts ${f1(tankTotal)} h of misting on your purifier — the average of ${calibrated.size} full refill → empty " +
+            (if (calibrated.size == 1) "cycle." else "cycles.")
+    else "No full refill → empty cycle seen yet, so ~24 h of misting per 5 L tank is assumed.")
+    val lastRefill = refills.lastOrNull()
+    val refillText = when {
+        lastRefill == null -> "No refill seen yet, so misting is counted from the start of the history"
+        lastRefill in autoRefills -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (detected)"
+        else -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (your note from the dashboard)"
+    }
+
     if (!hasWacd) {
         return MaintenanceInfo("Water tank", 0f, "—", "n/a", "#94A3B8", "Update logger.py", "Missing wacd column")
     }
@@ -283,6 +349,12 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
             colorHex = "#EF4444",
             headline = if (removed) "Put the tank back" else "Refill tank now",
             detail = "${f1(usedMist)}h mist logged this cycle",
+            how = listOf(
+                source,
+                HowLine(HowKind.NUMBERS, if (removed) "The purifier says the tank is out right now."
+                else "The purifier says the tank is empty right now. $refillText; ${f1(usedMist)} h of misting since."),
+                method,
+            ),
         )
     }
 
@@ -293,6 +365,7 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
 
     val headline: String
     val detail: String
+    val timeText: String
     if (duty >= 0.05) {
         val remRealH = remMist / duty
         val est = Instant.ofEpochSecond(rows[last].t + (remRealH * 3600).toLong()).atZone(ZONE)
@@ -304,9 +377,11 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
         }
         headline = "Refill ~$whenStr"
         detail = "~${f0(remRealH)}h left · ${f1(usedMist)}h mist used ($calLabel)"
+        timeText = "It misted ${f0(duty * 100)} % of the last 24 h → ${f1(remMist)} h ÷ ${f2(duty)} ≈ ${f0(remRealH)} h → ~$whenStr."
     } else {
         headline = "~${f0(remMist)}h mist left"
         detail = "Humidifier idle · ${f1(usedMist)}h used ($calLabel)"
+        timeText = "The humidifier hardly misted in the last 24 h, so there is no time estimate."
     }
     return MaintenanceInfo(
         title = "Water tank",
@@ -316,5 +391,12 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
         colorHex = if (remPct <= 20.0) "#F59E0B" else "#22C55E",
         headline = headline,
         detail = detail,
+        how = listOf(
+            source,
+            method,
+            HowLine(HowKind.NUMBERS, "$refillText; misted ${f1(usedMist)} h since → ${f1(remMist)} h (~${f0(remPct)} %) left."),
+            HowLine(HowKind.NUMBERS, timeText),
+            HowLine(HowKind.NOTE, "$SAME_AS_DASHBOARD Refill notes typed in the dashboard reach the phone through the collector."),
+        ),
     )
 }

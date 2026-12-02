@@ -26,6 +26,9 @@ private val DYSON_CUTOFFS = mapOf(
     "nox" to listOf(4.0, 7.0, 9.0, Double.POSITIVE_INFINITY),
 )
 
+/** Upper edges of each Dyson tier for a sensor (last one is infinity). */
+fun dysonCutoffs(key: String): List<Double> = DYSON_CUTOFFS.getValue(key)
+
 /** severity_score(): tier index + progress (0..0.999) inside that tier; null when no value. */
 fun severityScore(value: Double?, key: String): Double? {
     if (value == null) return null

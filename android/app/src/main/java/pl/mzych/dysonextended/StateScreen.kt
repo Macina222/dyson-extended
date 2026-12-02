@@ -40,7 +40,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pl.mzych.dysonextended.data.AppSettings
+import pl.mzych.dysonextended.data.HowKind
+import pl.mzych.dysonextended.data.HowLine
 import pl.mzych.dysonextended.data.MaintenanceInfo
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import pl.mzych.dysonextended.data.NowData
 
 /** Airflow of the PH2 per fan speed, m³/h (same table as DYSON_PH2_FLOW_M3H in app.py). */
@@ -96,10 +113,16 @@ fun StateScreen(model: NowModel, modifier: Modifier = Modifier) {
             SectionTitle("Maintenance")
             // Same predictions as the dashboard (data/Predictions.kt), computed from the local history.
             val m = model.maintenance
-            MaintenanceCard(Icons.Rounded.FilterAlt, "HEPA + Carbon + De-NOx filter", m?.let { it.filter ?: NOT_LOGGED })
-            MaintenanceCard(Icons.Rounded.WaterDrop, "Water tank", m?.water)
-            MaintenanceCard(Icons.Rounded.CleaningServices, "Deep clean cycle", m?.deepClean)
-            Spacer(Modifier.height(12.dp))
+            // Tap a card to see where its numbers come from (one open at a time, like on Now).
+            var open by rememberSaveable { mutableStateOf<String?>(null) }
+            fun toggle(k: String) { open = if (open == k) null else k }
+            MaintenanceCard(Icons.Rounded.FilterAlt, "HEPA + Carbon + De-NOx filter", m?.let { it.filter ?: NOT_LOGGED },
+                expanded = open == "filter", onToggle = { toggle("filter") })
+            MaintenanceCard(Icons.Rounded.WaterDrop, "Water tank", m?.water,
+                expanded = open == "water", onToggle = { toggle("water") })
+            MaintenanceCard(Icons.Rounded.CleaningServices, "Deep clean cycle", m?.deepClean,
+                expanded = open == "clean", onToggle = { toggle("clean") })
+            BottomBarSpacer()
         }
     }
 }
@@ -208,13 +231,20 @@ private fun RingCard(
     color: Color,
     headline: String,
     detail: String,
+    how: List<HowLine> = emptyList(),
+    expanded: Boolean = false,
+    onToggle: () -> Unit = {},
 ) {
+    val motion = MaterialTheme.motionScheme
+    val canOpen = progress != null && how.isNotEmpty()
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = { if (canOpen) onToggle() },
+        modifier = Modifier.fillMaxWidth().animateContentSize(motion.defaultSpatialSpec()),
         shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
                 if (progress == null) {
                     ShimmerBox(Modifier.size(68.dp), RoundedCornerShape(50))
@@ -248,7 +278,30 @@ private fun RingCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (canOpen) ExpandArrow(expanded)
         }
+        // "How is this worked out?" — where the data comes from and the calculation with its numbers.
+        AnimatedVisibility(
+            visible = expanded && canOpen,
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Column(Modifier.padding(top = 12.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                how.forEach { line ->
+                    DetailRow(
+                        when (line.kind) {
+                            HowKind.SOURCE -> Icons.Rounded.Sensors
+                            HowKind.METHOD -> Icons.Rounded.Calculate
+                            HowKind.NUMBERS -> Icons.Rounded.Functions
+                            HowKind.NOTE -> Icons.Rounded.Info
+                        },
+                        line.text,
+                    )
+                }
+            }
+        }
+      }
     }
 }
 
@@ -256,7 +309,13 @@ private val NOT_LOGGED = MaintenanceInfo("", 0f, "—", null, "#94A3B8", "Not lo
 
 /** One maintenance prediction as a ring card; [info] == null → still loading (shimmer). */
 @Composable
-private fun MaintenanceCard(icon: ImageVector, loadingTitle: String, info: MaintenanceInfo?) {
+private fun MaintenanceCard(
+    icon: ImageVector,
+    loadingTitle: String,
+    info: MaintenanceInfo?,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
     RingCard(
         icon = icon,
         title = info?.title?.ifEmpty { loadingTitle } ?: loadingTitle,
@@ -266,5 +325,8 @@ private fun MaintenanceCard(icon: ImageVector, loadingTitle: String, info: Maint
         color = info?.let { hexColor(it.colorHex) } ?: MaterialTheme.colorScheme.outline,
         headline = info?.headline.orEmpty(),
         detail = info?.detail.orEmpty(),
+        how = info?.how.orEmpty(),
+        expanded = expanded,
+        onToggle = onToggle,
     )
 }

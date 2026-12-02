@@ -5,7 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.FilterAlt
+import androidx.compose.material.icons.rounded.LocalDrink
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -236,7 +240,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            BottomBarSpacer()
         }
     }
 }
@@ -879,6 +883,7 @@ private fun MonthlyContent(m: MonthlyReport, onOpenDay: (LocalDate) -> Unit) {
     ScoreCard(cur, prev, if (m.isCurrent) "vs last month, same days" else "vs the month before", noun = "month")
     MonthlyTakeawaysCard(m)
     KpiGrid(cur, prev)
+    UsageCards(m)
     CalendarCard(m, onOpenDay)
     RoutineCard(m)
     IjpCard(m)
@@ -931,6 +936,49 @@ private fun MonthlyTakeawaysCard(m: MonthlyReport) {
             Takeaway(Icons.Rounded.Timer, AMBER, "Above your limits: " +
                 above.entries.joinToString(" · ") { "${POLLUTANT_LABELS[it.key]} ${fmtMinutes(it.value)}" })
         }
+    }
+}
+
+// --- Water & filter used ----------------------------------------------------------------------
+
+@Composable
+private fun UsageCards(m: MonthlyReport) {
+    val u = m.usage
+    val p = m.prevUsage
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ReportCard(Modifier.weight(1f)) {
+            CardHeader(Icons.Rounded.WaterDrop, "Water used")
+            Text("~%.1f L".format(u.waterLitres), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            DeltaPill(p?.let { u.waterLitres - it.waterLitres }, " L", 1, higherIsBetter = null)
+            UsageLine(Icons.Rounded.Opacity, "%.0f h misting".format(u.mistHours))
+            UsageLine(Icons.Rounded.LocalDrink, when (u.refills) {
+                null -> "Refills not logged"
+                1 -> "1 tank refill"
+                else -> "${u.refills} tank refills"
+            })
+        }
+        ReportCard(Modifier.weight(1f)) {
+            CardHeader(Icons.Rounded.FilterAlt, "Filter used")
+            Text(u.filterUsedPct?.let { "−%.0f%%".format(it) } ?: "—", style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold)
+            // Less filter wear than last month is good.
+            DeltaPill(diff(u.filterUsedPct, p?.filterUsedPct), " pp", 0, higherIsBetter = false)
+            if (u.filterReplaced) {
+                UsageLine(Icons.Rounded.Autorenew, "Replaced this month", GOOD_GREEN)
+            } else if (u.filterStart != null && u.filterEnd != null) {
+                UsageLine(Icons.Rounded.FilterAlt, "%.0f%% → %.0f%% left".format(u.filterStart, u.filterEnd))
+            }
+            UsageLine(Icons.Rounded.PowerSettingsNew, "%.0f h purifying".format(u.activeHours))
+        }
+    }
+}
+
+@Composable
+private fun UsageLine(icon: ImageVector, text: String, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, modifier = Modifier.padding(start = 4.dp))
     }
 }
 

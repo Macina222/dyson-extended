@@ -9,6 +9,7 @@ złożone rzeczy z dashboardu przenosimy dopiero, gdy są naprawdę potrzebne.
 | Zakładka / element | Zawartość |
 |---|---|
 | **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika + wykres „Severity · 6 h”), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
+| **Tips** ★ | „Recommendations”: domek vs kształt pogody w kolorach IJP, 12 h prognozy z oknem wietrzenia, porady (burza, wiatr, deszcz, smog). Lokalizacja mieszkania w Settings. |
 | **State** | 7 ustawień oczyszczacza + przewidywania filtra, zbiornika i głębokiego czyszczenia (zgodne z dashboardem, `Predictions.kt`). |
 | **Charts** | Pełna historia z lokalnej kopii, zakresy 6 h – 7 dni, odczyt po dotknięciu, min/średnia/P95/max. |
 | **Reports** | Raport dzienny (Day): wynik dnia, takeaways, KPI, wykresy kołowe, pasek doby, porównanie z poprzednim dniem. Raport tygodniowy (Week). Raport miesięczny (Month): kalendarz, rytm dnia, IJP, epizody. |
@@ -94,7 +95,7 @@ godzinami poprzedniego dnia, żeby nie porównywać 14 h z pełną dobą.
 5. Raport tygodniowy (używa tych samych klocków).
 6. Raport miesięczny.
 
-## Etap 3 — Powietrze na zewnątrz
+## Etap 3 — Powietrze na zewnątrz ✅ (2 grudnia 2026: zakładka ★ Tips „Recommendations”, projekt w docs/superpowers/specs/2026-12-02-tips-tab-design.md)
 
 Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 
@@ -113,6 +114,21 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 - **Nagłówek z werdyktem** jak w dashboardzie (`build_verdict`): jedno zdanie „co teraz najważniejsze” nad zakładkami.
 - **Działanie offline po restarcie**: zapamiętanie ostatniego `/api/now` na dysku, żeby po uruchomieniu nie było szkieletu.
 - **AI Briefing** (OpenRouter) — na sam koniec, opcjonalnie.
+
+## Etap 6 — Polska wersja językowa (zapisane 2 grudnia 2026)
+
+Aplikacja ma mówić po polsku. Dziś cały tekst interfejsu jest po angielsku i wpisany wprost w kod
+(`Text("...")`), a `CLAUDE.md` mówi „UI copy is in English” — przy tym etapie trzeba tę zasadę zaktualizować.
+
+Plan (do potwierdzenia przy starcie):
+1. Przenieść teksty do zasobów Androida: `res/values/strings.xml` (angielski) + `res/values-pl/strings.xml`
+   (polski); w kodzie `stringResource(R.string....)`. Język wybiera się wtedy sam według ustawień telefonu.
+2. Opcjonalnie: przełącznik języka w Settings → General (Device / English / Polski), jak przy motywie.
+3. Teksty liczone w Kotlinie (porady w Tips, takeaways w Reports, objaśnienia Maintenance) też dostają
+   polskie wersje — testy zgodności z dashboardem porównują dziś angielskie teksty, więc trzeba je
+   przestawić na porównywanie rodzaju porady i liczb, a nie samego tekstu.
+4. Daty i liczby w formacie polskim (przecinek dziesiętny już jest; nazwy miesięcy i dni po polsku).
+5. Robić ekran po ekranie: Now → Tips → State → Charts → Reports → Settings.
 
 ## Świadomie pominięte
 

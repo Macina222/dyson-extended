@@ -22,7 +22,8 @@ class DailyReportPrintTest {
             val p = line.split(',')
             if (p.size < 16) return@mapNotNull null
             fun d(i: Int) = p[i].toDoubleOrNull()
-            Reading(p[0].toLong(), d(1), d(2), d(3), d(4), d(5), d(6), d(7), misting = p[8] == "1")
+            Reading(p[0].toLong(), d(1), d(2), d(3), d(4), d(5), d(6), d(7), misting = p[8] == "1",
+                powerOn = p[9] == "1", wacd = p[10], hflr = d(11), cltr = d(12), wath = d(13), cdrr = d(14), clsc = p[15])
         }
         val today = LocalDate.now(REPORT_ZONE)
         for (day in listOf(today, today.minusDays(1))) {
@@ -39,6 +40,7 @@ class DailyReportPrintTest {
         for (ym in listOf(java.time.YearMonth.now(REPORT_ZONE), java.time.YearMonth.now(REPORT_ZONE).minusMonths(1))) {
             val m = buildMonthlyReport(rows, ym, AppSettings.DEFAULT_THRESHOLDS)
             println("MONTH ${m.month} current=${m.isCurrent} good=${m.current.goodPct} prevHas=${m.previous.hasData} days=${m.days.count { it.hasData }}")
+            println("MONTH  usage=${m.usage} prev=${m.prevUsage}")
             println("MONTH  ijp=${m.ijpShares.map { "%.1f".format(it) }} mean=${m.meanIjp}")
             println("MONTH  dailyPm=${m.days.mapIndexedNotNull { i, d -> d.avg["pm25"]?.let { "${i + 1}:%.1f".format(it) } }}")
             m.episodes.forEach { println("MONTH  ep $it dur=${it.durationMin} rec=${it.recoveryMin}") }

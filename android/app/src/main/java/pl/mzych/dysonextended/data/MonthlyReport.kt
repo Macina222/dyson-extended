@@ -33,6 +33,9 @@ private val IJP_CUTOFFS = mapOf(
     "hcho" to listOf(0.050, 0.098, 0.170, 0.246, 0.370, 0.491),
 )
 
+/** IJP class 0–6 of a PM2.5 value (used on the Tips tab for inside and outside). */
+fun ijpClassPm25(v: Double): Int = IJP_CUTOFFS.getValue("pm25").indexOfFirst { v <= it }.let { if (it < 0) 6 else it }
+
 private fun ijpClass(r: Reading): Int? = POLLUTANT_KEYS.mapNotNull { k ->
     r.value(k)?.let { v -> IJP_CUTOFFS.getValue(k).indexOfFirst { v <= it }.let { if (it < 0) 6 else it } }
 }.maxOrNull()
@@ -53,6 +56,58 @@ data class Episode(
     val recoveryMin get() = maxOf(1, ((end - peakT) / 60).toInt())
 }
 
+/** Litres of water per hour of misting — same estimate as compute_period_strip in app.py. */
+const val MIST_LITRES_PER_HOUR = 0.21
+
+/**
+ * What the purifier used up in a period: runtime, misting and the water it took, tank refills
+ * (tank alert clearing, like the dashboard) and filter life (hflr) lost — a jump up of more than
+ * 5 % is a filter replacement.
+ */
+data class Usage(
+    val activeHours: Double,
+    val mistHours: Double,
+    val waterLitres: Double,
+    val refills: Int?,               // null = water alerts not logged
+    val filterStart: Double?,        // hflr % at the start / end of the period
+    val filterEnd: Double?,
+    val filterUsedPct: Double?,      // total % lost (summed across a replacement)
+    val filterReplaced: Boolean,
+)
+
+/** Port of _runtime_stats: time since the previous reading, capped at 15 min. */
+fun usage(rows: List<Reading>, start: Long, end: Long): Usage {
+    val sub = rows.filter { it.t in start until end }
+    var active = 0.0
+    var mist = 0.0
+    for (i in 1 until sub.size) {
+        val dt = minOf((sub[i].t - sub[i - 1].t) / 3600.0, 0.25)
+        if (sub[i].powerOn) active += dt
+        if (sub[i].misting) mist += dt
+    }
+    val codes = sub.map { it.wacd.trim().uppercase() }.filter { it.isNotEmpty() }
+    val refills = if (codes.isEmpty()) null
+    else codes.indices.count { i -> i > 0 && codes[i] == "NONE" && codes[i - 1] != "NONE" }
+
+    val hflr = sub.mapNotNull { it.hflr }
+    var used = 0.0
+    var replaced = false
+    for (i in 1 until hflr.size) {
+        val d = hflr[i - 1] - hflr[i]
+        if (d > 0) used += d else if (-d > 5) replaced = true
+    }
+    return Usage(
+        activeHours = active,
+        mistHours = mist,
+        waterLitres = mist * MIST_LITRES_PER_HOUR,
+        refills = refills,
+        filterStart = hflr.firstOrNull(),
+        filterEnd = hflr.lastOrNull(),
+        filterUsedPct = if (hflr.isEmpty()) null else used,
+        filterReplaced = replaced,
+    )
+}
+
 data class MonthlyReport(
     val month: YearMonth,
     val isCurrent: Boolean,
@@ -63,6 +118,8 @@ data class MonthlyReport(
     val ijpShares: List<Double>,                    // % of time per IJP class 0..6
     val meanIjp: Double?,
     val episodes: List<Episode>,                    // worst first (peak ÷ limit), at most 3
+    val usage: Usage,
+    val prevUsage: Usage?,                          // previous month, same stretch; null = no data
 )
 
 fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map<String, Double>): MonthlyReport {
@@ -121,6 +178,8 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
         ijpShares = ijpW.map { if (ijpTotal > 0) it / ijpTotal * 100 else 0.0 },
         meanIjp = if (ijpTotal > 0) ijpSum / ijpTotal else null,
         episodes = topEpisodes(inMonth, thresholds),
+        usage = usage(rows, start, end),
+        prevUsage = usage(rows, prevStartZ.toEpochSecond(), prevEnd).takeIf { it.activeHours > 0 || it.mistHours > 0 },
     )
 }
 

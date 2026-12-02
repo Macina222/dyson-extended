@@ -1,0 +1,205 @@
+{
+ "input": {
+  "hours": [
+   {
+    "time": "2026-12-02T10:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T11:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T12:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T13:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T14:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T15:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T16:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T17:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T18:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 95,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T19:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T20:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T21:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 55.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   },
+   {
+    "time": "2026-12-02T22:00",
+    "tempC": 8.0,
+    "humidityPct": 70.0,
+    "dewPointC": 3.0,
+    "precipProbPct": 5.0,
+    "precipMm": 0.0,
+    "weatherCode": 2,
+    "windKmh": 12.0,
+    "gustKmh": 25.0,
+    "pm25Model": 8.0,
+    "pm10Model": 12.0
+   }
+  ],
+  "outdoor": {
+   "source": "gios",
+   "pm25": 8.0
+  },
+  "indoorPm25": 6.0,
+  "pmLimit": 15.0
+ },
+ "expected": {
+  "factor": 1.0,
+  "best": {
+   "level": "good",
+   "verdict": "Best time to air",
+   "when": "Now–13:00",
+   "pm25": 8.0,
+   "note": "Outdoor PM2.5 ~8 µg/m³ vs 6 inside"
+  },
+  "insights": [
+   [
+    "danger",
+    "Thunderstorm expected around 18:00 — close windows beforehand."
+   ],
+   [
+    "warn",
+    "Gusts up to 55 km/h around 21:00 — keep windows shut or tilted."
+   ],
+   [
+    "good",
+    "Clean air outside for the next 12 h (PM2.5 ≤ 8 µg/m³)."
+   ]
+  ]
+ }
+}

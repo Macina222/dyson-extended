@@ -70,6 +70,8 @@ fun DysonApp() {
     val motion = MaterialTheme.motionScheme
     // Now-screen data lives here, so it is kept (and refreshed) while other tabs are open.
     val nowModel = rememberNowModel()
+    // Outdoor data for the Tips tab, also kept across tab switches.
+    val tipsModel = rememberTipsModel()
 
     // The system back gesture closes Settings instead of leaving the app.
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
@@ -89,6 +91,7 @@ fun DysonApp() {
                 onSelectTab = { currentTab = it },
                 onOpenSettings = { settingsOpen = true },
                 nowModel = nowModel,
+                tipsModel = tipsModel,
             )
         }
     }
@@ -101,23 +104,13 @@ private fun MainTabs(
     onSelectTab: (AppTab) -> Unit,
     onOpenSettings: () -> Unit,
     nowModel: NowModel,
+    tipsModel: TipsModel,
 ) {
     val motion = MaterialTheme.motionScheme
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        bottomBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                PillNavBar(selected = currentTab, onSelect = onSelectTab)
-            }
-        },
-    ) { innerPadding ->
-        Box(Modifier.padding(innerPadding)) {
+    // The pill floats over the content (no bar slot with its own background): screens scroll
+    // underneath it and end with BottomBarSpacer() so their last card can be scrolled above it.
+    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        Box(Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
             // Cross-fade between the screens when the tab changes.
             AnimatedContent(
                 targetState = currentTab,
@@ -128,6 +121,7 @@ private fun MainTabs(
             ) { tab ->
                 when (tab) {
                     AppTab.NOW -> NowScreen(nowModel)
+                    AppTab.TIPS -> TipsScreen(tipsModel, nowModel)
                     AppTab.STATE -> StateScreen(nowModel)
                     AppTab.CHARTS -> ChartsScreen()
                     AppTab.REPORTS -> ReportsScreen(nowModel)
@@ -140,6 +134,14 @@ private fun MainTabs(
             ) {
                 Icon(Icons.Rounded.Settings, contentDescription = "Settings")
             }
+            PillNavBar(
+                selected = currentTab,
+                onSelect = onSelectTab,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+            )
         }
     }
 }

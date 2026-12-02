@@ -228,7 +228,7 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
             }
 
             StatsRow(inRange, metric)
-            Spacer(Modifier.height(12.dp))
+            BottomBarSpacer()
         }
     }
 }

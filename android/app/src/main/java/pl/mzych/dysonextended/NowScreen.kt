@@ -1,5 +1,12 @@
 package pl.mzych.dysonextended
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,6 +35,7 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Chair
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Masks
@@ -43,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
@@ -54,9 +63,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -66,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -130,6 +142,8 @@ class NowModel(private val context: Context) {
                 data = now
                 if (newHistory != null) history = newHistory
                 error = null
+            } catch (e: CancellationException) {
+                throw e   // restarted by pull-to-refresh / "Try again": not a connection problem
             } catch (e: Exception) {
                 error = e.message ?: e.javaClass.simpleName
             }
@@ -197,6 +211,9 @@ private fun NowContent(
     modifier: Modifier = Modifier,
 ) {
     val loading = data == null
+    // Which card is open (one at a time); tapping it again closes it.
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    fun toggle(key: String) { if (!loading) expanded = if (expanded == key) null else key }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -223,7 +240,7 @@ private fun NowContent(
             }
         }
 
-        AirQualityCard(data, severity)
+        AirQualityCard(data, severity, expanded = expanded == "aqi", onToggle = { toggle("aqi") })
 
         SectionTitle("Climate")
         // Healthy humidity depends on temperature (dew point 7–12 °C), clipped to the band from Settings.
@@ -238,6 +255,9 @@ private fun NowContent(
             scale = 14.0..30.0,
             comfortText = AppSettings.tempComfort.let { "Comfort %.1f–%.1f °C".format(it.start, it.endInclusive) },
             loading = loading,
+            expanded = expanded == "temp",
+            onToggle = { toggle("temp") },
+            details = { TemperatureDetails(data?.temperatureC) },
         )
         ComfortPill(
             icon = Icons.Rounded.WaterDrop,
@@ -252,14 +272,17 @@ private fun NowContent(
                     (it.targetHumidityPct?.let { t -> " · target %.0f %%".format(t) } ?: "")
             } ?: " ",
             loading = loading,
+            expanded = expanded == "hum",
+            onToggle = { toggle("hum") },
+            details = { HumidityDetails(data, humComfort) },
         )
 
         SectionTitle("Sensors · last $HISTORY_HOURS h")
         (data?.pollutants ?: PLACEHOLDER_POLLUTANTS).forEach { p ->
-            PollutantPill(p, history[p.key].orEmpty(), loading)
+            PollutantPill(p, history[p.key].orEmpty(), loading, expanded = expanded == p.key, onToggle = { toggle(p.key) })
         }
 
-        Spacer(Modifier.height(12.dp))
+        BottomBarSpacer()
     }
 }
 
@@ -271,9 +294,11 @@ internal fun SectionTitle(text: String) {
 /** Hero card: overall air quality in its tier colour (neutral + loading indicator while waiting). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AirQualityCard(data: NowData?, severity: List<Double?>) {
+private fun AirQualityCard(data: NowData?, severity: List<Double?>, expanded: Boolean, onToggle: () -> Unit) {
+    val motion = MaterialTheme.motionScheme
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth().animateContentSize(motion.defaultSpatialSpec()),
         shape = RoundedCornerShape(32.dp),
         colors = if (data == null) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
         else CardDefaults.cardColors(containerColor = hexColor(data.aqiColor), contentColor = Color(0xFF0B1220)),
@@ -316,9 +341,10 @@ private fun AirQualityCard(data: NowData?, severity: List<Double?>) {
                     .height(1.dp)
                     .background(LocalContentColor.current.copy(alpha = 0.14f))
             )
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Severity · 6 h", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                 Text("Good < 1.0", style = MaterialTheme.typography.labelMedium)
+                if (data != null) ExpandArrow(expanded, LocalContentColor.current)
             }
             if (data == null || severity.count { it != null } < 2) {
                 ShimmerBox(Modifier.padding(top = 6.dp).fillMaxWidth().height(40.dp), RoundedCornerShape(12.dp))
@@ -331,13 +357,25 @@ private fun AirQualityCard(data: NowData?, severity: List<Double?>) {
                     modifier = Modifier.padding(top = 6.dp).fillMaxWidth().height(40.dp),
                 )
             }
+            if (data != null) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Column(Modifier.padding(top = 10.dp)) {
+                        HorizontalDivider(color = LocalContentColor.current.copy(alpha = 0.14f))
+                        AirQualityDetails(data)
+                    }
+                }
+            }
         }
     }
 }
 
 /** One full-width pill: DATA | CHART. */
 @Composable
-private fun PollutantPill(p: Pollutant, values: List<Double?>, loading: Boolean) {
+private fun PollutantPill(p: Pollutant, values: List<Double?>, loading: Boolean, expanded: Boolean, onToggle: () -> Unit) {
     val color = if (loading) MaterialTheme.colorScheme.outline else hexColor(p.color)
     val valueText = when {
         p.value == null -> "—"
@@ -351,7 +389,7 @@ private fun PollutantPill(p: Pollutant, values: List<Double?>, loading: Boolean)
         "${fmt.format(known.min())}–${fmt.format(known.max())}"
     } else "no history"
 
-    Pill {
+    Pill(expanded = expanded, onClick = onToggle, details = { PollutantDetails(p, values) }) {
         Column(Modifier.width(132.dp)) {
             IconLabel(pollutantIcon(p.key), p.label, color)
             ValueLine(valueText, p.unit, loading)
@@ -392,6 +430,9 @@ private fun ComfortPill(
     scale: ClosedFloatingPointRange<Double>,
     comfortText: String,
     loading: Boolean = false,
+    expanded: Boolean = false,
+    onToggle: () -> Unit = {},
+    details: @Composable () -> Unit = {},
 ) {
     val (status, color) = when {
         loading -> "" to MaterialTheme.colorScheme.outline
@@ -400,7 +441,7 @@ private fun ComfortPill(
         value > comfort.endInclusive -> "Above comfort" to WARN
         else -> "Optimal" to GOOD
     }
-    Pill {
+    Pill(expanded = expanded, onClick = onToggle, details = details) {
         Column(Modifier.width(132.dp)) {
             IconLabel(icon, title, color)
             ValueLine(valueText, unit, loading)
@@ -419,18 +460,49 @@ private fun ComfortPill(
     }
 }
 
-/** Rounded container shared by all data rows. */
+/**
+ * Rounded container shared by all data rows. Tapping it opens [details] under the row (and closes
+ * it again); the size change and the arrow use the theme's spring.
+ */
 @Composable
-private fun Pill(content: @Composable RowScope.() -> Unit) {
+private fun Pill(
+    expanded: Boolean = false,
+    onClick: () -> Unit = {},
+    details: @Composable () -> Unit = {},
+    content: @Composable RowScope.() -> Unit,
+) {
+    val motion = MaterialTheme.motionScheme
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().animateContentSize(motion.defaultSpatialSpec()),
         shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            content()
+        Column(Modifier.padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                content()
+                ExpandArrow(expanded)
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                Column(Modifier.padding(top = 10.dp, end = 6.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    details()
+                }
+            }
         }
     }
+}
+
+/** Small ▾ that turns over when the card is open. */
+@Composable
+internal fun ExpandArrow(expanded: Boolean, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "arrow")
+    Icon(Icons.Rounded.ExpandMore, contentDescription = if (expanded) "Show less" else "Show more", tint = tint,
+        modifier = Modifier.padding(start = 4.dp).size(20.dp).rotate(turn))
 }
 
 /** Small tinted icon bubble + label. */
