@@ -110,9 +110,9 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 - Dotknięcie daty w Reports otwiera kalendarz (Day: ten dzień, Week/Month: tydzień/miesiąc z wybranym dniem); tylko dni od pierwszego odczytu do dziś.
 - Settings podzielone na dwie strony: **Settings | About** (About: aplikacja, skąd dane, z czego zbudowana).
 
-## Etap 3½ — Nawigacja gestami (następne)
+## Etap 3½ — Nawigacja gestami
 
-1. **Predictive back** (podgląd poprzedniego ekranu przy geście „wstecz”): włączyć `android:enableOnBackInvokedCallback`, zamknięcie Settings z animacją `PredictiveBackHandler`.
+1. ✅ **Predictive back** (3 grudnia 2026): `android:enableOnBackInvokedCallback` w manifeście; Settings leży nad zakładkami i przy geście „wstecz” kurczy się za palcem (`PredictiveBackHandler` + `Modifier.predictiveBack` w `MainActivity.kt`); „wstecz” na innej zakładce wraca do Now, dopiero z Now wychodzi z aplikacji.
 2. **Przesuwanie między zakładkami** palcem w lewo/prawo (`HorizontalPager` zamiast `AnimatedContent`, pigułka nawigacji zsynchronizowana ze stroną). Uwaga na konflikty z gestami wewnątrz ekranów (przewijane chipy, wykres w Charts).
 
 ## Etap 4 — Zdarzenia i notatki

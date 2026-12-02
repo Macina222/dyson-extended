@@ -118,9 +118,9 @@ private enum class SettingsPage(val label: String) { SETTINGS("Settings"), ABOUT
 
 /** Full-page Settings, opened from the gear button in the top-right corner. Changes save at once. */
 @Composable
-fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit) {
+fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
-    Surface(Modifier.fillMaxSize()) {
+    Surface(modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 IconButton(onClick = onBack) {

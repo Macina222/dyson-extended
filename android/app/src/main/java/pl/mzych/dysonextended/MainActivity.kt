@@ -14,7 +14,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.FilledTonalIconButton
@@ -73,29 +81,77 @@ fun DysonApp() {
     // Outdoor data for the Tips tab, also kept across tab switches.
     val tipsModel = rememberTipsModel()
 
-    // The system back gesture closes Settings instead of leaving the app.
-    BackHandler(enabled = settingsOpen) { settingsOpen = false }
+    // Predictive back: how far the back gesture has gone (0 = not started, 1 = fully dragged)
+    // and from which screen edge it started. The page under the finger follows these.
+    var settingsBack by remember { mutableStateOf(BackPreview()) }
+    var tabBack by remember { mutableStateOf(BackPreview()) }
 
-    AnimatedContent(
-        targetState = settingsOpen,
-        transitionSpec = {
-            fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-        },
-        label = "settings page",
-    ) { showSettings ->
-        if (showSettings) {
-            SettingsScreen(nowModel = nowModel, onBack = { settingsOpen = false })
-        } else {
-            MainTabs(
-                currentTab = currentTab,
-                onSelectTab = { currentTab = it },
-                onOpenSettings = { settingsOpen = true },
+    // Back on Settings: the page shrinks with the finger, then closes when you let go.
+    PredictiveBackHandler(enabled = settingsOpen) { events ->
+        try {
+            events.collect { settingsBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
+            settingsOpen = false          // finger released: close (the exit animation starts from the shrunk size)
+        } catch (e: CancellationException) {
+            settingsBack = BackPreview()  // gesture cancelled: spring back to full size
+            throw e
+        }
+    }
+    // Back on any tab other than Now goes to Now first; on Now it leaves the app (system animation).
+    PredictiveBackHandler(enabled = !settingsOpen && currentTab != AppTab.NOW) { events ->
+        try {
+            events.collect { tabBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
+            currentTab = AppTab.NOW
+        } finally {
+            tabBack = BackPreview()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // The tabs stay underneath Settings, so the back gesture can reveal them.
+        MainTabs(
+            currentTab = currentTab,
+            onSelectTab = { currentTab = it },
+            onOpenSettings = {
+                settingsBack = BackPreview()
+                settingsOpen = true
+            },
+            nowModel = nowModel,
+            tipsModel = tipsModel,
+            modifier = Modifier.predictiveBack(tabBack, strength = 0.5f),
+        )
+        AnimatedVisibility(
+            visible = settingsOpen,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+        ) {
+            SettingsScreen(
                 nowModel = nowModel,
-                tipsModel = tipsModel,
+                onBack = { settingsOpen = false },
+                modifier = Modifier.predictiveBack(settingsBack),
             )
         }
     }
 }
+
+/** State of a back gesture in progress. */
+private data class BackPreview(val progress: Float = 0f, val fromLeftEdge: Boolean = true)
+
+/**
+ * Material 3 predictive-back look for a full-screen page: while the gesture is held the page
+ * shrinks (to 90 %), drifts away from the edge the swipe started at, and gets rounded corners.
+ * [strength] < 1 gives a subtler version (used for "back to Now").
+ */
+private fun Modifier.predictiveBack(back: BackPreview, strength: Float = 1f): Modifier =
+    graphicsLayer {
+        val p = back.progress * strength
+        val scale = 1f - 0.1f * p
+        scaleX = scale
+        scaleY = scale
+        val maxShift = size.width / 20f - 8.dp.toPx()
+        translationX = (if (back.fromLeftEdge) 1f else -1f) * maxShift * p
+        shape = RoundedCornerShape(32.dp * back.progress)
+        clip = back.progress > 0f
+    }
 
 /** Tabs + floating pill bar, with the settings button in the top-right corner of every tab. */
 @Composable
@@ -105,11 +161,12 @@ private fun MainTabs(
     onOpenSettings: () -> Unit,
     nowModel: NowModel,
     tipsModel: TipsModel,
+    modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
     // The pill floats over the content (no bar slot with its own background): screens scroll
     // underneath it and end with BottomBarSpacer() so their last card can be scrolled above it.
-    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
             // Cross-fade between the screens when the tab changes.
             AnimatedContent(
