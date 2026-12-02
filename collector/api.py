@@ -155,6 +155,41 @@ def load_rows(max_rows: int = 3000) -> list[dict]:
     return [p for r in raw_rows if (p := parse_row(r)) is not None]
 
 
+# Columns served by /api/rows for client-side sync (the Android app keeps a local copy).
+SYNC_COLUMNS = ["t", "pm25", "pm10", "voc", "nox", "hcho", "temp_c", "humidity_pct",
+                "fpwr", "fnsp", "msta", "wacd", "hflr"]
+SYNC_MAX_LIMIT = 10000
+
+
+def build_rows_payload(since: int, limit: int) -> dict:
+    """Every reading strictly after epoch-second `since`, oldest first, in compact row arrays.
+
+    Clients call it repeatedly with `next_since` while `more` is true. Values use the same
+    app scaling as /api/now (parse_row), `t` is epoch seconds (UTC).
+    """
+    since_iso = datetime.fromtimestamp(since, tz=ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = find_csv()
+    picked = []
+    with path.open("r", encoding="utf-8", errors="replace") as f:
+        for r in csv.DictReader(f):
+            # ISO-8601 UTC strings sort chronologically, so filter before the (slower) parsing.
+            if (r.get("timestamp_utc") or "") > since_iso:
+                picked.append(r)
+    more = len(picked) > limit
+    rows = []
+    for r in picked[:limit]:
+        p = parse_row(r)
+        if p is None:
+            continue
+        rows.append([int(p["ts"].timestamp())] + [p[c] if p[c] != "" else None for c in SYNC_COLUMNS[1:]])
+    return {
+        "columns": SYNC_COLUMNS,
+        "rows": rows,
+        "more": more,
+        "next_since": rows[-1][0] if rows else since,
+    }
+
+
 def severity(val: float | None, key: str) -> tuple[int, float]:
     if val is None:
         return -1, -1.0
@@ -399,6 +434,11 @@ class Handler(BaseHTTPRequestHandler):
                 hours = min(max(int(qs.get("hours", ["6"])[0]), 1), 72)
                 step = min(max(int(qs.get("step", ["2"])[0]), 1), 60)
                 payload = json.dumps(build_history_payload(hours, step)).encode("utf-8")
+                self._send(200, payload, "application/json; charset=utf-8")
+            elif parsed.path == "/api/rows":
+                since = max(int(qs.get("since", ["0"])[0]), 0)
+                limit = min(max(int(qs.get("limit", ["5000"])[0]), 1), SYNC_MAX_LIMIT)
+                payload = json.dumps(build_rows_payload(since, limit), separators=(",", ":")).encode("utf-8")
                 self._send(200, payload, "application/json; charset=utf-8")
             elif parsed.path in ("/", "/index.html"):
                 self._send(200, MOBILE_HTML.encode("utf-8"), "text/html; charset=utf-8")

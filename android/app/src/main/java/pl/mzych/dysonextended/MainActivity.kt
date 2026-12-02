@@ -71,7 +71,7 @@ fun DysonApp() {
         ) { tab ->
             when (tab) {
                 AppTab.NOW -> NowScreen()
-                AppTab.CHARTS -> PlaceholderScreen("Charts", "Air quality charts will live here.")
+                AppTab.CHARTS -> ChartsScreen()
                 AppTab.REPORTS -> PlaceholderScreen("Reports", "Weekly and monthly reports will live here.")
                 AppTab.SETTINGS -> PlaceholderScreen("Settings", "App settings will live here.")
             }
