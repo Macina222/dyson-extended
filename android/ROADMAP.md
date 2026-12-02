@@ -123,6 +123,32 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 - Reports: karty **Time in tier** i **Polish air quality index** połączone w jedną „Time in air quality class” z przełącznikiem **Dyson | IJP** (we wszystkich raportach, wybór wspólny dla Day/Week/Month); IJP liczone teraz dla każdego okresu (`DayStats.ijpShares` / `meanIjp`), z porównaniem do poprzedniego okresu. Karta klas i „Main pollutant” na całą szerokość, jedna pod drugą.
 - Settings: „Reset to defaults” (bez „dashboard”); pod progami alarmowymi tabelka zalecanych limitów WHO / Dyson (te same liczby co domyślne progi, ✎ przy zmienionych); przełącznik „I don't know my room's volume” chowa kartę „Air changes” w State (samotna ostatnia karta w siatce State zajmuje całą szerokość).
 
+## Etap 3¾ — Quick Tiles na Now (zaplanowane 3 grudnia 2026, „na później”)
+
+Rząd 1–3 małych kafelków pod kartą Air quality: szybka informacja bez wchodzenia głębiej.
+Użytkownik wybiera, które (max 3); kafelki dzielą szerokość po równo (1 = cała szerokość, 2 = połówki, 3 = trzecie).
+Każdy kafelek: ikona + duża wartość + krótki podpis; dotknięcie przenosi tam, gdzie są szczegóły.
+
+Kandydaci (wszystko z danych, które aplikacja już ma):
+
+| Kafelek | Wartość | Źródło | Dotknięcie → |
+|---|---|---|---|
+| 💧 Zbiornik | „~6 h” do pustego / „Empty” | `predict_water_tank` (Predictions.kt) | State → Maintenance |
+| 🧽 Filtr | „9 %” · wymiana ~24 gru | `predict_filter_life` | State → Maintenance |
+| ✨ Głębokie czyszczenie | „za 3 dni” / „Due” | `predict_deep_clean` | State → Maintenance |
+| ☁ Na zewnątrz | PM2.5 53 · −6 °C, kolor IJP | GIOŚ + Open-Meteo (TipsModel) | Outside |
+| 🪟 Wietrzenie | „10:00–13:00” / „Not today” | `build_outdoor_outlook` | Outside |
+| ✅ Dziś | „86 % Good” | DailyReport (dziś) | Reports → Day |
+| ⏱ Powyżej limitów dziś | „1 h 46 min” | DailyReport.minutesAbove | Reports → Day |
+| 🌀 Wentylator | „AUTO · Night” / „5” | /api/now | State |
+| 🌫 Nawilżanie | „ON · cel 50 %” / „Misting” | /api/now | State |
+| 🔋 Bateria collectora | „78 % ⚡” (ostrzeżenie < 20 %) | /api/now `collector` | Settings → Advanced |
+
+Domyślnie (propozycja): Zbiornik · Na zewnątrz · Filtr.
+Wybór w Settings → General („Quick tiles on Now”: lista z przełącznikami, max 3, kolejność przeciąganiem)
+albo długie przytrzymanie kafelka na Now → arkusz z wyborem. Kafelek w stanie alarmu (pusty zbiornik,
+filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez czytania.
+
 ## Etap 4 — Zdarzenia i notatki
 
 1. **Oś zdarzeń**: wykryte skoki (port `detect_spikes` / `detect_timeline_events`) jako lista z ikonami pod wykresem w Charts.
