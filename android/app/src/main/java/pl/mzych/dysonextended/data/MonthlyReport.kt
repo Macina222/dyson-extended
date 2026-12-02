@@ -117,7 +117,7 @@ data class MonthlyReport(
     val routine: Map<String, List<List<Double?>>>,  // metric → [weekday 0..6][hour 0..23] mean
     val ijpShares: List<Double>,                    // % of time per IJP class 0..6
     val meanIjp: Double?,
-    val episodes: List<Episode>,                    // worst first (peak ÷ limit), at most 3
+    val episodes: List<Episode>,                    // all of them, worst first (peak ÷ limit)
     val usage: Usage,
     val prevUsage: Usage?,                          // previous month, same stretch; null = no data
 )
@@ -177,7 +177,7 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
         routine = routine,
         ijpShares = ijpW.map { if (ijpTotal > 0) it / ijpTotal * 100 else 0.0 },
         meanIjp = if (ijpTotal > 0) ijpSum / ijpTotal else null,
-        episodes = topEpisodes(inMonth, thresholds),
+        episodes = allEpisodes(inMonth, thresholds),
         usage = usage(rows, start, end),
         prevUsage = usage(rows, prevStartZ.toEpochSecond(), prevEnd).takeIf { it.activeHours > 0 || it.mistHours > 0 },
     )
@@ -187,7 +187,7 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
  * Stretches where a sensor stayed above its limit for at least 2 readings. Readings more than
  * 3 minutes apart split a stretch (the dashboard interpolates at most 3 missing minutes).
  */
-private fun topEpisodes(rows: List<Reading>, thresholds: Map<String, Double>): List<Episode> {
+private fun allEpisodes(rows: List<Reading>, thresholds: Map<String, Double>): List<Episode> {
     val out = mutableListOf<Pair<Episode, Double>>()
     for (k in listOf("pm25", "pm10", "voc")) {
         val limit = thresholds[k] ?: continue
@@ -209,5 +209,28 @@ private fun topEpisodes(rows: List<Reading>, thresholds: Map<String, Double>): L
         }
         close(isLast = true)
     }
-    return out.sortedByDescending { it.second }.take(3).map { it.first }
+    return out.sortedByDescending { it.second }.map { it.first }
+}
+
+/** Summary of a month's episodes: how many per sensor, and how long the air took to recover. */
+data class EpisodeStats(
+    val total: Int,
+    val countByKey: Map<String, Int>,
+    /** Peak → back under the limit, finished episodes only; null when none has finished. */
+    val avgRecoveryMin: Double?,
+    val minRecoveryMin: Int?,
+    val maxRecoveryMin: Int?,
+    val finished: Int,
+)
+
+fun episodeStats(episodes: List<Episode>): EpisodeStats {
+    val rec = episodes.filter { !it.ongoing }.map { it.recoveryMin }
+    return EpisodeStats(
+        total = episodes.size,
+        countByKey = episodes.groupingBy { it.key }.eachCount(),
+        avgRecoveryMin = rec.takeIf { it.isNotEmpty() }?.average(),
+        minRecoveryMin = rec.minOrNull(),
+        maxRecoveryMin = rec.maxOrNull(),
+        finished = rec.size,
+    )
 }

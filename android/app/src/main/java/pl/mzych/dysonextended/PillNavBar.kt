@@ -1,6 +1,7 @@
 package pl.mzych.dysonextended
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandHorizontally
@@ -20,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +39,7 @@ import androidx.compose.ui.unit.dp
 // The tabs of the app: label + icon.
 enum class AppTab(val label: String, val icon: ImageVector) {
     NOW("Now", Icons.Rounded.Air),
-    TIPS("Tips", Icons.Rounded.Star),     // screen title "Recommendations"
+    OUTSIDE("Outside", Icons.Rounded.Cloud),   // icon replaced by the current weather once the forecast loads
     STATE("State", Icons.Rounded.Tune),
     CHARTS("Charts", Icons.Rounded.ShowChart),
     REPORTS("Reports", Icons.Rounded.Assessment),
@@ -57,6 +58,7 @@ fun PillNavBar(
     selected: AppTab,
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
+    iconFor: (AppTab) -> ImageVector = { it.icon },
 ) {
     Surface(
         modifier = modifier,
@@ -70,14 +72,14 @@ fun PillNavBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppTab.entries.forEach { tab ->
-                PillNavItem(tab = tab, selected = tab == selected, onClick = { onSelect(tab) })
+                PillNavItem(tab = tab, icon = iconFor(tab), selected = tab == selected, onClick = { onSelect(tab) })
             }
         }
     }
 }
 
 @Composable
-private fun PillNavItem(tab: AppTab, selected: Boolean, onClick: () -> Unit) {
+private fun PillNavItem(tab: AppTab, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val motion = MaterialTheme.motionScheme
     val background by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
@@ -98,7 +100,10 @@ private fun PillNavItem(tab: AppTab, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(imageVector = tab.icon, contentDescription = tab.label, tint = content)
+        // Cross-fades when the icon changes (e.g. the Outside tab's weather).
+        Crossfade(targetState = icon, animationSpec = motion.defaultEffectsSpec(), label = "tab icon") {
+            Icon(imageVector = it, contentDescription = tab.label, tint = content)
+        }
         AnimatedVisibility(
             visible = selected,
             enter = fadeIn(motion.defaultEffectsSpec()) + expandHorizontally(motion.fastSpatialSpec()),

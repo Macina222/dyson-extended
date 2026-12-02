@@ -4,10 +4,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,7 +77,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DysonApp() {
     // Which tab is open. "rememberSaveable" keeps it when the screen rotates.
-    var currentTab by rememberSaveable { mutableStateOf(AppTab.NOW) }
+    // The pager is the single source of truth for the open tab (it survives rotation by itself).
+    val pager = rememberPagerState(initialPage = AppTab.NOW.ordinal) { AppTab.entries.size }
+    val scope = rememberCoroutineScope()
     // Settings is a full page opened from the top-right button, not a tab.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
@@ -97,10 +104,10 @@ fun DysonApp() {
         }
     }
     // Back on any tab other than Now goes to Now first; on Now it leaves the app (system animation).
-    PredictiveBackHandler(enabled = !settingsOpen && currentTab != AppTab.NOW) { events ->
+    PredictiveBackHandler(enabled = !settingsOpen && pager.targetPage != AppTab.NOW.ordinal) { events ->
         try {
             events.collect { tabBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
-            currentTab = AppTab.NOW
+            scope.launch { pager.slideTo(AppTab.NOW.ordinal, motion.defaultSpatialSpec()) }
         } finally {
             tabBack = BackPreview()
         }
@@ -109,8 +116,7 @@ fun DysonApp() {
     Box(Modifier.fillMaxSize()) {
         // The tabs stay underneath Settings, so the back gesture can reveal them.
         MainTabs(
-            currentTab = currentTab,
-            onSelectTab = { currentTab = it },
+            pager = pager,
             onOpenSettings = {
                 settingsBack = BackPreview()
                 settingsOpen = true
@@ -156,29 +162,30 @@ private fun Modifier.predictiveBack(back: BackPreview, strength: Float = 1f): Mo
 /** Tabs + floating pill bar, with the settings button in the top-right corner of every tab. */
 @Composable
 private fun MainTabs(
-    currentTab: AppTab,
-    onSelectTab: (AppTab) -> Unit,
+    pager: PagerState,
     onOpenSettings: () -> Unit,
     nowModel: NowModel,
     tipsModel: TipsModel,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
+    val scope = rememberCoroutineScope()
+    // One page per tab ([pager]); swiping left / right moves between them.
+
     // The pill floats over the content (no bar slot with its own background): screens scroll
     // underneath it and end with BottomBarSpacer() so their last card can be scrolled above it.
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
-            // Cross-fade between the screens when the tab changes.
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = {
-                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                },
-                label = "tab content",
-            ) { tab ->
-                when (tab) {
+            HorizontalPager(
+                state = pager,
+                // Keep the neighbouring tabs ready, so a swipe shows them at once.
+                beyondViewportPageCount = 1,
+                key = { AppTab.entries[it].name },
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                when (AppTab.entries[page]) {
                     AppTab.NOW -> NowScreen(nowModel)
-                    AppTab.TIPS -> TipsScreen(tipsModel, nowModel)
+                    AppTab.OUTSIDE -> TipsScreen(tipsModel, nowModel)
                     AppTab.STATE -> StateScreen(nowModel)
                     AppTab.CHARTS -> ChartsScreen()
                     AppTab.REPORTS -> ReportsScreen(nowModel)
@@ -192,8 +199,14 @@ private fun MainTabs(
                 Icon(Icons.Rounded.Settings, contentDescription = "Settings")
             }
             PillNavBar(
-                selected = currentTab,
-                onSelect = onSelectTab,
+                // Follows the finger: switches as soon as the swipe passes half a page.
+                selected = AppTab.entries[pager.currentPage],
+                // Outside shows the weather right now (first forecast hour); a cloud until it has loaded.
+                iconFor = { tab ->
+                    val hour = tipsModel.forecast.firstOrNull()
+                    if (tab == AppTab.OUTSIDE && hour?.weatherCode != null) weatherIcon(hour.weatherCode, hour.gustKmh, hour.isDay) else tab.icon
+                },
+                onSelect = { tab -> scope.launch { pager.slideTo(tab.ordinal, motion.defaultSpatialSpec()) } },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -201,6 +214,13 @@ private fun MainTabs(
             )
         }
     }
+}
+
+/** Slides to [page]; far jumps (e.g. Now → Reports) skip the pages in between and slide only the last step. */
+private suspend fun PagerState.slideTo(page: Int, spec: AnimationSpec<Float>) {
+    val from = currentPage
+    if (abs(page - from) > 1) scrollToPage(if (page > from) page - 1 else page + 1)
+    animateScrollToPage(page, animationSpec = spec)
 }
 
 // Simple screen with a title and one line of text, used until the real screens exist.

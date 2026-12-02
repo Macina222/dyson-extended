@@ -24,6 +24,8 @@ data class ForecastHour(
     val gustKmh: Double?,
     val pm25Model: Double?,
     val pm10Model: Double?,
+    /** Open-Meteo is_day: false between sunset and sunrise (null = unknown). Only for icons. */
+    val isDay: Boolean? = null,
 )
 
 /** Outdoor air right now: GIOŚ station if fresh, else the Open-Meteo model. [source] = "gios" | "model" | null. */

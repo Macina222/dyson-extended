@@ -59,6 +59,7 @@ fun parseForecast(weatherJson: String, airJson: String): List<ForecastHour> {
             gustKmh = w.num("wind_gusts_10m", i),
             pm25Model = ai?.let { a.num("pm2_5", it) },
             pm10Model = ai?.let { a.num("pm10", it) },
+            isDay = w.num("is_day", i)?.let { it > 0.5 },
         )
     }
 }
@@ -192,7 +193,7 @@ suspend fun nearestStation(lat: Double, lon: Double): GiosStation? = withContext
 suspend fun fetchForecast(lat: Double, lon: Double): List<ForecastHour> = withContext(Dispatchers.IO) {
     val base = "latitude=$lat&longitude=$lon&forecast_hours=13&timezone=Europe%2FWarsaw"
     val vars = "temperature_2m,relative_humidity_2m,dew_point_2m,precipitation_probability," +
-        "precipitation,weather_code,wind_speed_10m,wind_gusts_10m"
+        "precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day"
     val weather = httpGet("https://api.open-meteo.com/v1/forecast?$base&hourly=$vars")
     val air = runCatching { httpGet("https://air-quality-api.open-meteo.com/v1/air-quality?$base&hourly=pm2_5,pm10") }
         .getOrDefault("{}")

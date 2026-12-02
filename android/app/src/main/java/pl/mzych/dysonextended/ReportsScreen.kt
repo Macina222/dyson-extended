@@ -6,6 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.HourglassBottom
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import pl.mzych.dysonextended.data.episodeStats
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.PieChart
@@ -1209,34 +1217,120 @@ private fun IjpCard(m: MonthlyReport) {
     }
 }
 
-// --- Top episodes ------------------------------------------------------------------------------
+// --- Pollution episodes ------------------------------------------------------------------------
 
+/** How many episodes per sensor (donut) + how fast the air recovered; the worst ones in a fold-out list. */
 @Composable
 private fun EpisodesCard(episodes: List<Episode>) {
+    var listOpen by rememberSaveable { mutableStateOf(false) }
+    val motion = MaterialTheme.motionScheme
     ReportCard {
-        CardHeader(Icons.Rounded.Bolt, "Top pollution episodes & recovery")
+        CardHeader(Icons.Rounded.Bolt, "Pollution episodes & recovery")
         if (episodes.isEmpty()) {
             Takeaway(Icons.Rounded.Verified, GOOD_GREEN, "No spikes above your limits this month.")
             return@ReportCard
         }
-        episodes.forEachIndexed { i, e ->
-            val color = POLLUTANT_COLORS.getValue(e.key)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (i == 0) 0.dp else 6.dp)) {
-                Box(Modifier.size(40.dp).background(color.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(pollutantIcon(e.key), contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-                }
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("${POLLUTANT_LABELS[e.key]} peak ${fmtValue(e.key, e.peak)} ${POLLUTANT_UNITS[e.key]}",
-                        style = MaterialTheme.typography.titleSmall)
-                    Text("${WEEKDAY_FMT.format(Instant.ofEpochSecond(e.peakT).atZone(REPORT_ZONE))} ${hm(e.peakT)} · above limit ${fmtMinutes(e.durationMin.toDouble())}",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (e.ongoing) Icons.Rounded.HourglassTop else Icons.Rounded.Restore, contentDescription = null,
-                            tint = if (e.ongoing) AMBER else GOOD_GREEN, modifier = Modifier.size(14.dp))
-                        Text(if (e.ongoing) "Still above the limit" else "Back under the limit ${fmtMinutes(e.recoveryMin.toDouble())} after the peak",
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp))
+        val st = episodeStats(episodes)
+        val keys = POLLUTANT_KEYS.filter { (st.countByKey[it] ?: 0) > 0 }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Left: which sensor the spikes were on.
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                Donut(
+                    slices = keys.map { DonutSlice(100.0 * st.countByKey.getValue(it) / st.total, POLLUTANT_COLORS.getValue(it)) },
+                    modifier = Modifier.size(116.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${st.total}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(if (st.total == 1) "episode" else "episodes", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    keys.forEach { k ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(pollutantIcon(k), contentDescription = null, tint = POLLUTANT_COLORS.getValue(k),
+                                modifier = Modifier.size(14.dp))
+                            Text("${POLLUTANT_LABELS[k]}  ${st.countByKey[k]}", style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(start = 4.dp))
+                        }
+                    }
+                }
+            }
+            // Right: how long the purifier needed to bring the air back under the limit.
+            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Back under the limit after the peak", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (st.avgRecoveryMin == null) {
+                    Text("Still above the limit", style = MaterialTheme.typography.titleMedium, color = AMBER)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, tint = GOOD_GREEN, modifier = Modifier.size(22.dp))
+                        Text(fmtMinutes(st.avgRecoveryMin), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
+                    }
+                    Text("on average", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    RecoveryLine(Icons.Rounded.Speed, "Fastest", st.minRecoveryMin!!)
+                    RecoveryLine(Icons.Rounded.HourglassBottom, "Slowest", st.maxRecoveryMin!!)
+                    val open = st.total - st.finished
+                    if (open > 0) {
+                        Text("+ $open still above the limit", style = MaterialTheme.typography.labelSmall, color = AMBER)
+                    }
+                }
+            }
+        }
+
+        // Fold-out list of the worst episodes (closed by default).
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .clickable { listOpen = !listOpen }
+                .padding(vertical = 6.dp),
+        ) {
+            Text(if (episodes.size > 3) "Worst 3 episodes" else "All episodes", style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            ExpandArrow(listOpen)
+        }
+        AnimatedVisibility(
+            visible = listOpen,
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                episodes.take(3).forEach { EpisodeRow(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecoveryLine(icon: ImageVector, label: String, minutes: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp).weight(1f))
+        Text(fmtMinutes(minutes.toDouble()), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun EpisodeRow(e: Episode) {
+    val color = POLLUTANT_COLORS.getValue(e.key)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).background(color.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(pollutantIcon(e.key), contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("${POLLUTANT_LABELS[e.key]} peak ${fmtValue(e.key, e.peak)} ${POLLUTANT_UNITS[e.key]}",
+                style = MaterialTheme.typography.titleSmall)
+            Text("${WEEKDAY_FMT.format(Instant.ofEpochSecond(e.peakT).atZone(REPORT_ZONE))} ${hm(e.peakT)} · above limit ${fmtMinutes(e.durationMin.toDouble())}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (e.ongoing) Icons.Rounded.HourglassTop else Icons.Rounded.Restore, contentDescription = null,
+                    tint = if (e.ongoing) AMBER else GOOD_GREEN, modifier = Modifier.size(14.dp))
+                Text(if (e.ongoing) "Still above the limit" else "Back under the limit ${fmtMinutes(e.recoveryMin.toDouble())} after the peak",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp))
             }
         }
     }

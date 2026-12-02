@@ -9,7 +9,7 @@ złożone rzeczy z dashboardu przenosimy dopiero, gdy są naprawdę potrzebne.
 | Zakładka / element | Zawartość |
 |---|---|
 | **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika + wykres „Severity · 6 h”), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
-| **Tips** ★ | „Recommendations”: domek vs kształt pogody w kolorach IJP, 12 h prognozy z oknem wietrzenia, porady (burza, wiatr, deszcz, smog). Lokalizacja mieszkania w Settings. |
+| **Outside** ☁ | Ikona w pigułce = pogoda teraz (chmurka, zanim przyjdzie prognoza). Domek vs kształt pogody w kolorach IJP, 12 h prognozy z oknem wietrzenia, porady (burza, wiatr, deszcz, smog). Lokalizacja mieszkania w Settings. |
 | **State** | 7 ustawień oczyszczacza + przewidywania filtra, zbiornika i głębokiego czyszczenia (zgodne z dashboardem, `Predictions.kt`). |
 | **Charts** | Pełna historia z lokalnej kopii, zakresy 6 h – 7 dni, odczyt po dotknięciu, min/średnia/P95/max. |
 | **Reports** | Raport dzienny (Day): wynik dnia, takeaways, KPI, wykresy kołowe, pasek doby, porównanie z poprzednim dniem. Raport tygodniowy (Week). Raport miesięczny (Month): kalendarz, rytm dnia, IJP, epizody. |
@@ -113,7 +113,12 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 ## Etap 3½ — Nawigacja gestami
 
 1. ✅ **Predictive back** (3 grudnia 2026): `android:enableOnBackInvokedCallback` w manifeście; Settings leży nad zakładkami i przy geście „wstecz” kurczy się za palcem (`PredictiveBackHandler` + `Modifier.predictiveBack` w `MainActivity.kt`); „wstecz” na innej zakładce wraca do Now, dopiero z Now wychodzi z aplikacji.
-2. **Przesuwanie między zakładkami** palcem w lewo/prawo (`HorizontalPager` zamiast `AnimatedContent`, pigułka nawigacji zsynchronizowana ze stroną). Uwaga na konflikty z gestami wewnątrz ekranów (przewijane chipy, wykres w Charts).
+2. ✅ **Przesuwanie między zakładkami** (3 grudnia 2026): `HorizontalPager` w `MainTabs` jest jedynym źródłem informacji o otwartej zakładce; pigułka przełącza się w połowie przesunięcia; kliknięcie dalekiej zakładki przeskakuje strony pośrednie (`slideTo`). Wykres w Charts zachowuje przeciąganie do odczytu; rzędy chipów najpierw przewijają się do końca, potem przesuwa się zakładka.
+
+## Poprawki 3 grudnia 2026 ✅
+
+- Zakładka **Tips → Outside**: ikona pokazuje aktualną pogodę z pierwszej godziny prognozy (księżyc przy bezchmurnej nocy — `is_day` z Open-Meteo); domyślnie chmurka. Tytuł ekranu „Outside”.
+- Raport miesięczny, karta **Pollution episodes & recovery**: po lewej wykres kołowy — ile skoków było na każdym czujniku (PM2.5/PM10/VOC, jak `detect_spikes`), po prawej czas powrotu pod limit po szczycie: średni, najszybszy, najwolniejszy (tylko zakończone epizody). Pod spodem zwinięta lista 3 najgorszych epizodów.
 
 ## Etap 4 — Zdarzenia i notatki
 
@@ -140,7 +145,7 @@ Plan (do potwierdzenia przy starcie):
    polskie wersje — testy zgodności z dashboardem porównują dziś angielskie teksty, więc trzeba je
    przestawić na porównywanie rodzaju porady i liczb, a nie samego tekstu.
 4. Daty i liczby w formacie polskim (przecinek dziesiętny już jest; nazwy miesięcy i dni po polsku).
-5. Robić ekran po ekranie: Now → Tips → State → Charts → Reports → Settings.
+5. Robić ekran po ekranie: Now → Outside → State → Charts → Reports → Settings.
 
 ## Świadomie pominięte
 

@@ -92,11 +92,11 @@ private fun insightIcon(kind: InsightKind): ImageVector = when (kind) {
 }
 
 /** Small weather icon per forecast hour; very windy hours show wind instead. */
-internal fun weatherIcon(code: Int?, gust: Double?): ImageVector = when {
+internal fun weatherIcon(code: Int?, gust: Double?, isDay: Boolean? = null): ImageVector = when {
     code == null && gust == null -> Icons.Rounded.Remove   // hour missing from the forecast
     (gust ?: 0.0) >= 50 && (code ?: 0) < 95 -> Icons.Rounded.Air
     else -> when (skyShapeFor(code)) {
-        SkyShape.SUN -> Icons.Rounded.WbSunny
+        SkyShape.SUN -> if (isDay == false) Icons.Rounded.Bedtime else Icons.Rounded.WbSunny   // clear night: moon
         SkyShape.CLOUD -> Icons.Rounded.Cloud
         SkyShape.RAIN -> Icons.Rounded.Umbrella
         SkyShape.SNOW -> Icons.Rounded.AcUnit
@@ -141,7 +141,7 @@ fun TipsScreen(tips: TipsModel, now: NowModel, modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ScreenTitle("Recommendations")
+            ScreenTitle("Outside")
             StatusLine(tips)
 
             // --- inside vs outside -----------------------------------------------------------
@@ -164,7 +164,7 @@ fun TipsScreen(tips: TipsModel, now: NowModel, modifier: Modifier = Modifier) {
                         loading -> ShimmerBox(Modifier.size(64.dp), CircleShape)
                         outdoor == null -> TileText(Icons.Rounded.CloudOff, "Outside", null, "Data unavailable")
                         else -> TileText(
-                            icon = weatherIcon(code, fc.firstOrNull()?.gustKmh), title = "Outside", pm25 = outdoor.pm25,
+                            icon = weatherIcon(code, fc.firstOrNull()?.gustKmh, fc.firstOrNull()?.isDay), title = "Outside", pm25 = outdoor.pm25,
                             last = listOfNotNull(outdoor.tempC?.let { "%.0f °C".format(it) }, code?.let { WMO_LABELS[it] })
                                 .joinToString(" · "),
                         )
@@ -275,7 +275,7 @@ private fun HoursCard(outlook: Outlook, fc: List<ForecastHour>) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 outlook.hours.forEachIndexed { i, h ->
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Icon(weatherIcon(h.weatherCode, fc.getOrNull(i)?.gustKmh), contentDescription = null,
+                        Icon(weatherIcon(h.weatherCode, fc.getOrNull(i)?.gustKmh, fc.getOrNull(i)?.isDay), contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     }
                 }
