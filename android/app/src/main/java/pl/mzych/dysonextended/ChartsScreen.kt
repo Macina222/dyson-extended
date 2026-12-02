@@ -67,6 +67,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import pl.mzych.dysonextended.ui.theme.GoogleSansFlex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -308,7 +309,7 @@ private fun BigChart(
     val bubbleFg = MaterialTheme.colorScheme.inverseOnSurface
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val measurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(fontSize = 11.sp, color = labelColor)
+    val labelStyle = TextStyle(fontFamily = GoogleSansFlex, fontSize = 11.sp, color = labelColor)
     val span = endT - startT
     val timePattern = if (span <= 26 * 3600) "HH:mm" else "EEE HH:mm"
 
@@ -425,7 +426,7 @@ private fun BigChart(
             val t = startT + span * i / (BUCKETS - 1)
             val bubble = measurer.measure(
                 "${fmt(v)} ${metric.unit}  ·  ${timeFmt("EEE HH:mm", t)}",
-                TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = bubbleFg),
+                TextStyle(fontFamily = GoogleSansFlex, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = bubbleFg),
             )
             val bw = bubble.size.width + 20.dp.toPx()
             val bh = bubble.size.height + 12.dp.toPx()

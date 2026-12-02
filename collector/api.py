@@ -156,8 +156,9 @@ def load_rows(max_rows: int = 3000) -> list[dict]:
 
 
 # Columns served by /api/rows for client-side sync (the Android app keeps a local copy).
+# fpwr/msta/wacd/hflr/cltr/wath/cdrr/clsc feed the app's maintenance predictions (Predictions.kt).
 SYNC_COLUMNS = ["t", "pm25", "pm10", "voc", "nox", "hcho", "temp_c", "humidity_pct",
-                "fpwr", "fnsp", "msta", "wacd", "hflr"]
+                "fpwr", "fnsp", "msta", "wacd", "hflr", "cltr", "wath", "cdrr", "clsc"]
 SYNC_MAX_LIMIT = 10000
 
 
@@ -188,6 +189,25 @@ def build_rows_payload(since: int, limit: int) -> dict:
         "more": more,
         "next_since": rows[-1][0] if rows else since,
     }
+
+
+EVENTS_FILE = Path.home() / "dyson_events.json"  # pushed by the dashboard over SSH (push_user_events)
+
+
+def build_events_payload() -> dict:
+    """User notes typed in the dashboard ("Refilled water tank" etc.), as epoch seconds + type."""
+    try:
+        data = json.loads(EVENTS_FILE.read_text())
+    except (OSError, ValueError):
+        data = []
+    events = []
+    for e in data if isinstance(data, list) else []:
+        try:
+            t = int(datetime.fromisoformat(e["ts"]).timestamp())
+        except (KeyError, ValueError, TypeError):
+            continue
+        events.append({"t": t, "type": str(e.get("type", ""))})
+    return {"events": sorted(events, key=lambda e: e["t"])}
 
 
 def severity(val: float | None, key: str) -> tuple[int, float]:
@@ -439,6 +459,9 @@ class Handler(BaseHTTPRequestHandler):
                 since = max(int(qs.get("since", ["0"])[0]), 0)
                 limit = min(max(int(qs.get("limit", ["5000"])[0]), 1), SYNC_MAX_LIMIT)
                 payload = json.dumps(build_rows_payload(since, limit), separators=(",", ":")).encode("utf-8")
+                self._send(200, payload, "application/json; charset=utf-8")
+            elif parsed.path == "/api/events":
+                payload = json.dumps(build_events_payload()).encode("utf-8")
                 self._send(200, payload, "application/json; charset=utf-8")
             elif parsed.path in ("/", "/index.html"):
                 self._send(200, MOBILE_HTML.encode("utf-8"), "text/html; charset=utf-8")

@@ -26,6 +26,7 @@ data class NowData(
     val ageSeconds: Int,
     val aqiTier: String,
     val aqiColor: String,
+    val dominantKey: String,      // "pm25", "voc", … — same keys as [Pollutant.key]
     val dominantLabel: String,
     val pollutants: List<Pollutant>,
     val temperatureC: Double?,
@@ -37,6 +38,26 @@ data class NowData(
     val fanSpeed: String,
     val filterPct: Double?,
     val waterTankOk: Boolean?,
+    val device: DeviceState,
+)
+
+/** Purifier settings and maintenance counters for the State tab (the "state" block of /api/now). */
+data class DeviceState(
+    val autoMode: String,             // "ON" / "OFF": auto purify
+    val nightMode: Boolean,
+    val nightModeKnown: Boolean,      // false when the collector never logged nmod
+    val humidifierOn: Boolean,
+    val mistActive: Boolean,
+    val autoHumidity: Boolean,        // true → target set by the device (rect), false → manual (humt)
+    val waterAlertCode: String,       // "NONE", "TNKE" (tank empty), "TNKP"…
+    val deepCleanHoursLeft: Double?,  // misting hours until the next deep clean (cltr)
+    val deepCleanCycleHours: Double,  // full cycle length (wath), usually 1350 h
+    val deepCleanActive: Boolean,
+    val deepCleanMinutesLeft: Int?,   // countdown while a deep clean runs
+    val deepCleanStage: String,
+    val mistDuty24hPct: Double?,      // % of the last 24 h the humidifier was misting
+    val airflow: String?,             // "front" / "back" / null
+    val oscillation: String?,         // "off", "breeze", "45°", "custom 120°"… / null
 )
 
 /** Recent history per metric key ("pm25", "temp_c", …), oldest first. Nulls are gaps. */
@@ -66,6 +87,14 @@ suspend fun fetchHistory(hours: Int = 6, stepMin: Int = 5): History = withContex
     }
 }
 
+/** Water-tank notes typed in the dashboard (pushed to the collector), from /api/events. */
+suspend fun fetchTankNotes(): TankNotes = withContext(Dispatchers.IO) {
+    val events = getJson("/api/events").getJSONArray("events")
+    val all = List(events.length()) { events.getJSONObject(it) }
+    fun times(type: String) = all.filter { it.optString("type") == type }.map { it.getLong("t") }.sorted()
+    TankNotes(refills = times("refill"), empties = times("tank_empty"))
+}
+
 private fun parseNow(json: JSONObject): NowData {
     if (json.has("error")) error(json.getString("error"))
 
@@ -91,6 +120,7 @@ private fun parseNow(json: JSONObject): NowData {
         ageSeconds = json.optInt("age_seconds"),
         aqiTier = aqi.getString("tier"),
         aqiColor = aqi.getString("color"),
+        dominantKey = aqi.optString("dominant_key"),
         dominantLabel = aqi.getString("dominant_label"),
         pollutants = pollutants,
         temperatureC = climate.doubleOrNull("temp_c"),
@@ -102,12 +132,32 @@ private fun parseNow(json: JSONObject): NowData {
         fanSpeed = state.optString("fan_speed", "—"),
         filterPct = state.doubleOrNull("filter_life_pct"),
         waterTankOk = if (state.isNull("water_tank_ok")) null else state.getBoolean("water_tank_ok"),
+        device = DeviceState(
+            autoMode = state.optString("auto_mode", "—"),
+            nightMode = state.optBoolean("night_mode"),
+            nightModeKnown = state.optString("night_mode_raw").isNotBlank(),
+            humidifierOn = state.optBoolean("humidifier_enabled"),
+            mistActive = state.optBoolean("mist_active"),
+            autoHumidity = state.optBoolean("auto_humidity"),
+            waterAlertCode = state.optString("water_alert_code", "NONE"),
+            deepCleanHoursLeft = state.doubleOrNull("deep_clean_hours_left"),
+            deepCleanCycleHours = state.doubleOrNull("deep_clean_cycle_hours") ?: 1350.0,
+            deepCleanActive = state.optBoolean("deep_clean_active"),
+            deepCleanMinutesLeft = state.doubleOrNull("deep_clean_minutes_left")?.toInt(),
+            deepCleanStage = state.optString("deep_clean_stage"),
+            mistDuty24hPct = state.doubleOrNull("mist_duty_24h_pct"),
+            airflow = state.stringOrNull("airflow"),
+            oscillation = state.stringOrNull("oscillation"),
+        ),
     )
 }
 
 /** JSON numbers can be missing or null; return null instead of crashing. */
 private fun JSONObject.doubleOrNull(name: String): Double? =
     if (!has(name) || isNull(name)) null else getDouble(name)
+
+private fun JSONObject.stringOrNull(name: String): String? =
+    if (!has(name) || isNull(name)) null else getString(name)
 
 /** [low, high] JSON array → range; falls back when an older API doesn't send it. */
 private fun JSONObject.rangeOrDefault(name: String, fallback: ClosedFloatingPointRange<Double>) =

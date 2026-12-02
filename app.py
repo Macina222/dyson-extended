@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -388,6 +389,19 @@ def save_user_events(events: list[dict]) -> None:
     tmp = EVENTS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, indent=1, ensure_ascii=False))
     tmp.replace(EVENTS_FILE)
+    push_user_events(payload)
+
+
+def push_user_events(payload: list[dict]) -> None:
+    """Copy the notes' times/types to the collector (~/dyson_events.json, served as /api/events) so the
+    Android app's water-tank prediction sees the same refills as predict_water_tank. Runs in the
+    background; if the phone is offline the next note change pushes everything again."""
+    body = json.dumps([{"ts": e["ts"], "type": e["type"]} for e in payload])
+
+    def _push():
+        _ssh_collector("cat > ~/dyson_events.json.tmp && mv ~/dyson_events.json.tmp ~/dyson_events.json", stdin=body)
+
+    threading.Thread(target=_push, daemon=True).start()
 
 
 def user_event_times(kind: str) -> list[pd.Timestamp]:

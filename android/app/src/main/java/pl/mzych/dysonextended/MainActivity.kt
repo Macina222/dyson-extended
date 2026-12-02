@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -44,8 +49,44 @@ class MainActivity : ComponentActivity() {
 fun DysonApp() {
     // Which tab is open. "rememberSaveable" keeps it when the screen rotates.
     var currentTab by rememberSaveable { mutableStateOf(AppTab.NOW) }
+    // Settings is a full page opened from the top-right button, not a tab.
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
+    // Now-screen data lives here, so it is kept (and refreshed) while other tabs are open.
+    val nowModel = rememberNowModel()
 
+    // The system back gesture closes Settings instead of leaving the app.
+    BackHandler(enabled = settingsOpen) { settingsOpen = false }
+
+    AnimatedContent(
+        targetState = settingsOpen,
+        transitionSpec = {
+            fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+        },
+        label = "settings page",
+    ) { showSettings ->
+        if (showSettings) {
+            SettingsScreen(onBack = { settingsOpen = false })
+        } else {
+            MainTabs(
+                currentTab = currentTab,
+                onSelectTab = { currentTab = it },
+                onOpenSettings = { settingsOpen = true },
+                nowModel = nowModel,
+            )
+        }
+    }
+}
+
+/** Tabs + floating pill bar, with the settings button in the top-right corner of every tab. */
+@Composable
+private fun MainTabs(
+    currentTab: AppTab,
+    onSelectTab: (AppTab) -> Unit,
+    onOpenSettings: () -> Unit,
+    nowModel: NowModel,
+) {
+    val motion = MaterialTheme.motionScheme
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
@@ -56,24 +97,32 @@ fun DysonApp() {
                     .padding(bottom = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                PillNavBar(selected = currentTab, onSelect = { currentTab = it })
+                PillNavBar(selected = currentTab, onSelect = onSelectTab)
             }
         },
     ) { innerPadding ->
-        // Cross-fade between the screens when the tab changes.
-        AnimatedContent(
-            targetState = currentTab,
-            transitionSpec = {
-                fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-            },
-            label = "tab content",
-            modifier = Modifier.padding(innerPadding),
-        ) { tab ->
-            when (tab) {
-                AppTab.NOW -> NowScreen()
-                AppTab.CHARTS -> ChartsScreen()
-                AppTab.REPORTS -> PlaceholderScreen("Reports", "Weekly and monthly reports will live here.")
-                AppTab.SETTINGS -> PlaceholderScreen("Settings", "App settings will live here.")
+        Box(Modifier.padding(innerPadding)) {
+            // Cross-fade between the screens when the tab changes.
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = {
+                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                },
+                label = "tab content",
+            ) { tab ->
+                when (tab) {
+                    AppTab.NOW -> NowScreen(nowModel)
+                    AppTab.STATE -> StateScreen(nowModel)
+                    AppTab.CHARTS -> ChartsScreen()
+                    AppTab.REPORTS -> PlaceholderScreen("Reports", "Weekly and monthly reports will live here.")
+                }
+            }
+            // Like the account picture in Google apps: always in the top-right corner, on every tab.
+            FilledTonalIconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 12.dp),
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
             }
         }
     }

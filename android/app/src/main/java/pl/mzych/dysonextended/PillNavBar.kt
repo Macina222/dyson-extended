@@ -16,8 +16,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Assessment
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,12 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
-// The four tabs of the app: label + icon.
+// The tabs of the app: label + icon.
 enum class AppTab(val label: String, val icon: ImageVector) {
     NOW("Now", Icons.Rounded.Air),
+    STATE("State", Icons.Rounded.Tune),
     CHARTS("Charts", Icons.Rounded.ShowChart),
     REPORTS("Reports", Icons.Rounded.Assessment),
-    SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
 // Floating pill-shaped bar: the active tab is a filled pill with icon + label,

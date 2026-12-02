@@ -22,6 +22,14 @@ data class Reading(
     val tempC: Double?,
     val humidityPct: Double?,
     val misting: Boolean,      // humidifier actively misting (msta == HUMD)
+    // Device state used by the maintenance predictions (Predictions.kt):
+    val powerOn: Boolean = false,  // fpwr == ON
+    val wacd: String = "",         // water alert: "NONE", "TNKE" (empty), "TNKP" (removed), "" = not logged
+    val hflr: Double? = null,      // filter life %
+    val cltr: Double? = null,      // misting hours left until deep clean
+    val wath: Double? = null,      // deep-clean cycle length, h
+    val cdrr: Double? = null,      // deep-clean countdown, min
+    val clsc: String = "",         // deep-clean stage
 ) {
     /** Value by metric key, so charts can be generic. */
     fun value(key: String): Double? = when (key) {
@@ -46,7 +54,9 @@ data class SyncResult(val added: Int, val total: Int)
  * download only a few new rows travel each time.
  */
 object HistoryStore {
-    private const val FILE_NAME = "readings.csv"
+    // v2 added the device-state columns. An old v1 file is deleted and history re-downloaded once.
+    private const val FILE_NAME = "readings_v2.csv"
+    private const val OLD_FILE_NAME = "readings.csv"
     private const val PAGE = 5000
 
     private val mutex = Mutex()
@@ -85,6 +95,7 @@ object HistoryStore {
     private suspend fun loadLocked(context: Context): MutableList<Reading> {
         cache?.let { return it }
         val loaded = withContext(Dispatchers.IO) {
+            File(context.filesDir, OLD_FILE_NAME).delete()
             val f = file(context)
             if (!f.exists()) mutableListOf()
             else f.useLines { lines -> lines.mapNotNull { parseCsvLine(it) }.toMutableList() }
@@ -93,20 +104,24 @@ object HistoryStore {
         return loaded
     }
 
-    // --- tiny CSV format: t,pm25,pm10,voc,nox,hcho,temp,humidity,misting -------------------------
+    // --- tiny CSV format: t,pm25,pm10,voc,nox,hcho,temp,humidity,misting,
+    //     power,wacd,hflr,cltr,wath,cdrr,clsc ------------------------------------------------------
 
     private fun Reading.toCsvLine(): String =
-        listOf(t, pm25, pm10, voc, nox, hcho, tempC, humidityPct, if (misting) 1 else 0)
+        listOf(t, pm25, pm10, voc, nox, hcho, tempC, humidityPct, if (misting) 1 else 0,
+            if (powerOn) 1 else 0, wacd, hflr, cltr, wath, cdrr, clsc)
             .joinToString(",") { it?.toString() ?: "" } + "\n"
 
     private fun parseCsvLine(line: String): Reading? {
         val p = line.split(',')
-        if (p.size < 9) return null
+        if (p.size < 16) return null
         fun d(i: Int) = p[i].toDoubleOrNull()
         return Reading(
             t = p[0].toLongOrNull() ?: return null,
             pm25 = d(1), pm10 = d(2), voc = d(3), nox = d(4), hcho = d(5),
             tempC = d(6), humidityPct = d(7), misting = p[8] == "1",
+            powerOn = p[9] == "1", wacd = p[10], hflr = d(11), cltr = d(12), wath = d(13), cdrr = d(14),
+            clsc = p[15],
         )
     }
 
@@ -115,12 +130,19 @@ object HistoryStore {
             val i = columns.indexOf(name)
             return if (i < 0 || row.isNull(i)) null else row.getDouble(i)
         }
-        val mstaIndex = columns.indexOf("msta")
+        fun s(name: String): String {
+            val i = columns.indexOf(name)
+            return if (i < 0 || row.isNull(i)) "" else row.getString(i).trim().replace(",", ";")
+        }
         return Reading(
             t = row.getLong(columns.indexOf("t")),
             pm25 = d("pm25"), pm10 = d("pm10"), voc = d("voc"), nox = d("nox"), hcho = d("hcho"),
             tempC = d("temp_c"), humidityPct = d("humidity_pct"),
-            misting = mstaIndex >= 0 && !row.isNull(mstaIndex) && row.getString(mstaIndex).equals("HUMD", true),
+            misting = s("msta").equals("HUMD", true),
+            powerOn = s("fpwr").equals("ON", true),
+            wacd = s("wacd").uppercase(),
+            hflr = d("hflr"), cltr = d("cltr"), wath = d("wath"), cdrr = d("cdrr"),
+            clsc = s("clsc"),
         )
     }
 
