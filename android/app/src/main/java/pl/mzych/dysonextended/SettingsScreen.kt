@@ -91,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import pl.mzych.dysonextended.data.AppSettings
@@ -112,25 +113,46 @@ private val THRESHOLD_FIELDS = listOf(
     Triple("hcho", "HCHO", "mg/m³"),
 )
 
+/** The two pages behind the gear button. */
+private enum class SettingsPage(val label: String) { SETTINGS("Settings"), ABOUT("About") }
+
 /** Full-page Settings, opened from the gear button in the top-right corner. Changes save at once. */
 @Composable
 fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 4.dp))
+                ScreenTitle(page.label, Modifier.padding(start = 4.dp))
             }
+            SegmentedChoice(
+                options = SettingsPage.entries,
+                selected = page,
+                label = { it.label },
+                onSelect = { page = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            // Each page keeps its own scroll position.
+            val settingsScroll = rememberScrollState()
+            val aboutScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .imePadding()   // keep the focused field above the keyboard
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(if (page == SettingsPage.SETTINGS) settingsScroll else aboutScroll)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (page == SettingsPage.ABOUT) {
+                    AboutSection()
+                    DataSourcesSection()
+                    CreditsSection()
+                    Spacer(Modifier.height(16.dp))
+                    return@Column
+                }
                 GeneralSection()
                 RoomSection()
                 ComfortSection()
@@ -144,7 +166,6 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit) {
                 }
                 HomeLocationSection()
                 AdvancedSection(nowModel)
-                AboutSection()
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -162,7 +183,7 @@ private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = n
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
             }
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -313,6 +334,49 @@ private fun AboutSection() {
             Text("Source code on GitHub", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
         }
+    }
+}
+
+/** Where every number in the app comes from. */
+@Composable
+private fun DataSourcesSection() {
+    SettingsCard(Icons.Rounded.Sensors, "Where the data comes from") {
+        SourceLine(Icons.Rounded.Router, "Your purifier",
+            "Read every minute by the collector phone at home (local MQTT) and served over Tailscale. " +
+                "Charts and Reports use a copy kept on this phone.")
+        SourceLine(Icons.Rounded.Air, "Outdoor air now",
+            "GIOŚ — the Polish Chief Inspectorate of Environmental Protection, nearest station to your home location.")
+        SourceLine(Icons.Rounded.Thermostat, "Weather & 12 h forecast",
+            "Open-Meteo (weather) and Copernicus CAMS (air-quality forecast), scaled to the live GIOŚ reading.")
+        SourceLine(Icons.Rounded.HealthAndSafety, "Scales",
+            "Dyson tiers as in the MyDyson app, WHO 2021 guidelines, and the Polish air quality index (IJP 0–6).")
+    }
+}
+
+@Composable
+private fun SourceLine(icon: ImageVector, title: String, text: String) {
+    Row {
+        Box(
+            Modifier.size(32.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(18.dp))
+        }
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CreditsSection() {
+    SettingsCard(Icons.Rounded.Code, "Built with") {
+        Text(
+            "Kotlin, Jetpack Compose and Material 3 Expressive · Material Symbols icons (Apache 2.0) · " +
+                "Google Sans Flex font (SIL Open Font License).",
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

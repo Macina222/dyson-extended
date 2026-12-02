@@ -103,6 +103,18 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 2. **Prognoza Open-Meteo na 12 h**: najlepsze okno do wietrzenia, ostrzeżenia o burzy, wietrze i smogu (port `build_outdoor_outlook`, te same stałe co `notify.py`).
 3. Na wykresie PM2.5 w Charts: przełącznik „pokaż zewnątrz”.
 
+## Poprawki po testach znajomych ✅ (2 grudnia 2026, noc)
+
+- Rytm dnia (raport miesięczny): wszystkie czujniki — PM2.5, PM10, VOC, NO₂, HCHO + wilgotność i nawilżanie (skale jak w dashboardzie).
+- Każda karta ma nagłówek z ikoną i pogrubionym tytułem (`CardHeader.kt`); grubsze tytuły też w Now, State, Tips, Charts i Settings.
+- Dotknięcie daty w Reports otwiera kalendarz (Day: ten dzień, Week/Month: tydzień/miesiąc z wybranym dniem); tylko dni od pierwszego odczytu do dziś.
+- Settings podzielone na dwie strony: **Settings | About** (About: aplikacja, skąd dane, z czego zbudowana).
+
+## Etap 3½ — Nawigacja gestami (następne)
+
+1. **Predictive back** (podgląd poprzedniego ekranu przy geście „wstecz”): włączyć `android:enableOnBackInvokedCallback`, zamknięcie Settings z animacją `PredictiveBackHandler`.
+2. **Przesuwanie między zakładkami** palcem w lewo/prawo (`HorizontalPager` zamiast `AnimatedContent`, pigułka nawigacji zsynchronizowana ze stroną). Uwaga na konflikty z gestami wewnątrz ekranów (przewijane chipy, wykres w Charts).
+
 ## Etap 4 — Zdarzenia i notatki
 
 1. **Oś zdarzeń**: wykryte skoki (port `detect_spikes` / `detect_timeline_events`) jako lista z ikonami pod wykresem w Charts.

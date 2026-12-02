@@ -41,7 +41,7 @@ private fun ijpClass(r: Reading): Int? = POLLUTANT_KEYS.mapNotNull { k ->
 }.maxOrNull()
 
 /** Metrics offered in the routine heatmap. */
-val ROUTINE_METRICS = listOf("pm25", "voc", "humidity_pct", "mist")
+val ROUTINE_METRICS = listOf("pm25", "pm10", "voc", "nox", "hcho", "humidity_pct", "mist")
 
 /** A stretch above the user's limit (port of detect_spikes in app.py). */
 data class Episode(

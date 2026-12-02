@@ -180,7 +180,7 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Charts", style = MaterialTheme.typography.headlineMedium)
+            ScreenTitle("Charts")
             SyncStatus(
                 count = readings.size,
                 syncing = syncing,
@@ -214,6 +214,7 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
                         Text(
                             "${metric.label} · ${metric.unit}",
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 8.dp),
                         )
                     }

@@ -221,7 +221,7 @@ private fun NowContent(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Right now", style = MaterialTheme.typography.headlineMedium)
+        ScreenTitle("Right now")
         Text(
             if (data == null) "Connecting to the collector…" else "Updated ${data.updatedAt} · ${data.ageSeconds} s ago",
             style = MaterialTheme.typography.bodyMedium,
@@ -512,7 +512,7 @@ private fun IconLabel(icon: ImageVector, label: String, tint: Color) {
         Box(Modifier.size(28.dp).background(tint.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
         }
-        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
     }
 }
 

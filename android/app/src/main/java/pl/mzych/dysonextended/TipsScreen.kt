@@ -141,7 +141,7 @@ fun TipsScreen(tips: TipsModel, now: NowModel, modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Recommendations", style = MaterialTheme.typography.headlineMedium)
+            ScreenTitle("Recommendations")
             StatusLine(tips)
 
             // --- inside vs outside -----------------------------------------------------------
@@ -271,12 +271,7 @@ private fun HoursCard(outlook: Outlook, fc: List<ForecastHour>) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp))
-                Text("Next 12 h outside · PM2.5 (IJP)", style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-            }
+            CardHeader(Icons.Rounded.Schedule, "Next 12 h outside · PM2.5 (IJP)")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 outlook.hours.forEachIndexed { i, h ->
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

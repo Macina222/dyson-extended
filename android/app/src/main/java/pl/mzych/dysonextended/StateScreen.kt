@@ -91,7 +91,7 @@ fun StateScreen(model: NowModel, modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Purifier state", style = MaterialTheme.typography.headlineMedium)
+            ScreenTitle("Purifier state")
             Text(
                 if (data == null) "Connecting to the collector…" else "Updated ${data.updatedAt} · ${data.ageSeconds} s ago",
                 style = MaterialTheme.typography.bodyMedium,
@@ -266,7 +266,7 @@ private fun RingCard(
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
-                    Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
                 }
                 if (progress == null) {
                     ShimmerBox(Modifier.padding(top = 8.dp, bottom = 6.dp).width(140.dp).height(20.dp))

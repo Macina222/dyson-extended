@@ -6,6 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.ViewTimeline
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.LocalDrink
@@ -16,12 +21,19 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -135,6 +147,7 @@ private val DAY_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val WEEKDAY_FMT = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 private val HM = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val MONTH_FMT = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+private val MONTH_SHORT_FMT = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 
 @Composable
 fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
@@ -151,6 +164,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
     var report by remember { mutableStateOf<DailyReport?>(null) }
     var weekly by remember { mutableStateOf<WeeklyReport?>(null) }
     var first by remember { mutableStateOf<LocalDate?>(null) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
 
     // Recompute when the period changes, after every history sync, or when the alert limits change.
     LaunchedEffect(period, dayEpoch, weekEpoch, monthIndex, nowModel.historyVersion, AppSettings.thresholds) {
@@ -173,7 +187,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Reports", style = MaterialTheme.typography.headlineMedium)
+            ScreenTitle("Reports")
             SegmentedChoice(ReportPeriod.entries, selected = period, label = { it.label }, onSelect = { period = it })
 
             when (period) {
@@ -188,6 +202,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                         canGoForward = day < today,
                         onPrev = { dayEpoch-- },
                         onNext = { dayEpoch++ },
+                        onPick = { pickerOpen = true },
                     )
                     val r = report
                     when {
@@ -209,6 +224,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                         canGoForward = weekStart < thisWeek,
                         onPrev = { weekEpoch -= 7 },
                         onNext = { weekEpoch += 7 },
+                        onPick = { pickerOpen = true },
                     )
                     val w = weekly
                     when {
@@ -222,14 +238,15 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
                     val name = MONTH_FMT.format(month)
                     PeriodNavigator(
                         label = when (month) {
-                            thisMonth -> "This month · $name (so far)"
-                            thisMonth.minusMonths(1) -> "Last month · $name"
+                            thisMonth -> "This month · ${MONTH_SHORT_FMT.format(month)} (so far)"
+                            thisMonth.minusMonths(1) -> "Last month · ${MONTH_SHORT_FMT.format(month)}"
                             else -> name
                         },
                         canGoBack = first?.let { month > YearMonth.from(it) } ?: false,
                         canGoForward = month < thisMonth,
                         onPrev = { monthIndex-- },
                         onNext = { monthIndex++ },
+                        onPick = { pickerOpen = true },
                     )
                     val m = monthly
                     when {
@@ -243,15 +260,83 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier) {
             BottomBarSpacer()
         }
     }
+
+    if (pickerOpen) {
+        // Picking a day jumps the Day report there; in Week / Month it opens the week / month containing it.
+        ReportDatePicker(
+            initial = when (period) {
+                ReportPeriod.DAY -> day
+                ReportPeriod.WEEK -> weekStart
+                ReportPeriod.MONTH -> month.atDay(1)
+            },
+            first = first ?: today,
+            today = today,
+            onDismiss = { pickerOpen = false },
+            onPicked = { d ->
+                pickerOpen = false
+                when (period) {
+                    ReportPeriod.DAY -> dayEpoch = d.toEpochDay()
+                    ReportPeriod.WEEK -> weekEpoch = mondayOf(d).toEpochDay()
+                    ReportPeriod.MONTH -> monthIndex = d.year * 12 + d.monthValue - 1
+                }
+            },
+        )
+    }
 }
 
-/** ‹  label  › — steps to the previous / next day or week. */
+/** ‹  label ▾  › — arrows step to the previous / next period; tapping the label opens a calendar. */
 @Composable
-private fun PeriodNavigator(label: String, canGoBack: Boolean, canGoForward: Boolean, onPrev: () -> Unit, onNext: () -> Unit) {
+private fun PeriodNavigator(
+    label: String,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onPick: () -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         IconButton(onClick = onPrev, enabled = canGoBack) { Icon(Icons.Rounded.ChevronLeft, "Previous") }
-        Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onPick)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Icon(Icons.Rounded.CalendarMonth, contentDescription = "Pick a date", tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(start = 6.dp))
+        }
         IconButton(onClick = onNext, enabled = canGoForward) { Icon(Icons.Rounded.ChevronRight, "Next") }
+    }
+}
+
+/** Material calendar dialog; only days from the first reading up to today can be picked. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReportDatePicker(initial: LocalDate, first: LocalDate, today: LocalDate, onDismiss: () -> Unit, onPicked: (LocalDate) -> Unit) {
+    // The date picker counts days as milliseconds at UTC midnight.
+    fun LocalDate.utcMillis() = atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    fun Long.toDate() = Instant.ofEpochMilli(this).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = initial.coerceIn(first, today).utcMillis(),
+        yearRange = first.year..today.year,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis.toDate() in first..today
+            override fun isSelectableYear(year: Int) = year in first.year..today.year
+        },
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { state.selectedDateMillis?.let { onPicked(it.toDate()) } ?: onDismiss() }) { Text("Open") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    ) {
+        DatePicker(state = state)
     }
 }
 
@@ -264,10 +349,7 @@ private fun DailyContent(r: DailyReport) {
     ScoreCard(cur, prev, vsText, noun = "day")
     TakeawaysCard(cur)
     KpiGrid(cur, prev)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TierDonutCard(cur, prev, Modifier.weight(1f))
-        DominantDonutCard(cur, prev, Modifier.weight(1f))
-    }
+    DonutPair(cur, prev)
     SensorRingsCard(cur)
     HourStripCard(cur, prev, r.isToday)
 }
@@ -283,11 +365,6 @@ private fun ReportCard(modifier: Modifier = Modifier, content: @Composable Colum
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
-}
-
-@Composable
-private fun CardTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /**
@@ -371,7 +448,7 @@ private fun ScoreCard(cur: DayStats, prev: DayStats?, vsText: String, noun: Stri
 @Composable
 private fun TakeawaysCard(s: DayStats) {
     ReportCard {
-        CardTitle("Instant takeaways")
+        CardHeader(Icons.Rounded.AutoAwesome, "Instant takeaways")
         if (s.goodPct >= 98) {
             Takeaway(Icons.Rounded.CheckCircle, GOOD_GREEN, "Good air for %.1f%% of the day.".format(s.goodPct))
         } else {
@@ -456,10 +533,19 @@ private fun KpiCard(icon: ImageVector, title: String, value: String, modifier: M
 
 // --- 4. Donuts ---------------------------------------------------------------------------------
 
+/** "Time in tier" and "Main pollutant" side by side, both as tall as the taller one. */
+@Composable
+private fun DonutPair(cur: DayStats, prev: DayStats?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Max)) {
+        TierDonutCard(cur, prev, Modifier.weight(1f).fillMaxHeight())
+        DominantDonutCard(cur, prev, Modifier.weight(1f).fillMaxHeight())
+    }
+}
+
 @Composable
 private fun TierDonutCard(cur: DayStats, prev: DayStats?, modifier: Modifier) {
     ReportCard(modifier) {
-        CardTitle("Time in tier")
+        CardHeader(Icons.Rounded.DonutLarge, "Time in tier")
         Donut(
             slices = TIERS.mapIndexed { i, (_, hex) -> DonutSlice(cur.tierShares[i], hexColor(hex)) },
             modifier = Modifier.size(120.dp).align(Alignment.CenterHorizontally),
@@ -482,7 +568,7 @@ private fun TierDonutCard(cur: DayStats, prev: DayStats?, modifier: Modifier) {
 private fun DominantDonutCard(cur: DayStats, prev: DayStats?, modifier: Modifier) {
     val top = cur.dominantShares.maxByOrNull { it.value }
     ReportCard(modifier) {
-        CardTitle("Dominant pollutant")
+        CardHeader(Icons.Rounded.PieChart, "Main pollutant")
         Donut(
             slices = POLLUTANT_KEYS.map { DonutSlice(cur.dominantShares[it] ?: 0.0, POLLUTANT_COLORS.getValue(it)) },
             modifier = Modifier.size(120.dp).align(Alignment.CenterHorizontally),
@@ -529,7 +615,7 @@ private fun LegendRow(color: Color, name: String, pct: Double, prevPct: Double?,
 private fun SensorRingsCard(cur: DayStats) {
     val track = Color.Transparent
     ReportCard {
-        CardTitle("Good time per sensor")
+        CardHeader(Icons.Rounded.Sensors, "Good time per sensor")
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             POLLUTANT_KEYS.forEach { k ->
                 val pct = cur.pollutantGoodPct[k]
@@ -561,7 +647,7 @@ private fun SensorRingsCard(cur: DayStats) {
 private fun HourStripCard(cur: DayStats, prev: DayStats?, isToday: Boolean) {
     val nowHour = Instant.now().atZone(REPORT_ZONE).hour
     ReportCard {
-        CardTitle("Through the day")
+        CardHeader(Icons.Rounded.ViewTimeline, "Through the day")
         HourRow(cur.hourlySeverity, height = 30, future = if (isToday) nowHour else 24)
         Row(Modifier.fillMaxWidth()) {
             listOf("00", "06", "12", "18", "24").forEachIndexed { i, s ->
@@ -647,10 +733,7 @@ private fun WeeklyContent(w: WeeklyReport) {
     GoodByDayCard(w)
     LevelsCard(w)
     HoursAboveCard(w)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TierDonutCard(cur, prev, Modifier.weight(1f))
-        DominantDonutCard(cur, prev, Modifier.weight(1f))
-    }
+    DonutPair(cur, prev)
 }
 
 @Composable
@@ -658,7 +741,7 @@ private fun WeeklyTakeawaysCard(w: WeeklyReport) {
     val s = w.current
     val withData = w.days.withIndex().filter { it.value.hasData }
     ReportCard {
-        CardTitle("Instant takeaways")
+        CardHeader(Icons.Rounded.AutoAwesome, "Instant takeaways")
         Takeaway(if (s.goodPct >= 95) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
             if (s.goodPct >= 95) GOOD_GREEN else AMBER,
             "Good air for %.1f%% of the week.".format(s.goodPct))
@@ -705,11 +788,7 @@ private fun GoodByDayCard(w: WeeklyReport) {
     val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
 
     ReportCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.BarChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text("Good air, day by day", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-        }
+        CardHeader(Icons.Rounded.BarChart, "Good air, day by day")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             w.days.forEachIndexed { i, d ->
                 val date = w.weekStart.plusDays(i.toLong())
@@ -754,11 +833,7 @@ private fun LevelsCard(w: WeeklyReport) {
     val dotColor = MaterialTheme.colorScheme.onSurface
     val limitColor = MaterialTheme.colorScheme.onSurfaceVariant
     ReportCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Straighten, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text("Typical levels vs your limits", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-        }
+        CardHeader(Icons.Rounded.Straighten, "Typical levels vs your limits")
         POLLUTANT_KEYS.forEach { k ->
             val lv = w.levels[k] ?: return@forEach
             val limit = AppSettings.thresholds[k]
@@ -807,11 +882,7 @@ private fun HoursAboveCard(w: WeeklyReport) {
     val grow by animateFloatAsState(if (shown) 1f else 0f, MaterialTheme.motionScheme.slowSpatialSpec(), label = "grow")
 
     ReportCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text("Time above your limits", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-        }
+        CardHeader(Icons.Rounded.Timer, "Time above your limits")
         if (used.isEmpty()) {
             Takeaway(Icons.Rounded.Verified, GOOD_GREEN, "Nothing above your limits this week.")
             return@ReportCard
@@ -875,6 +946,8 @@ private val PM_STOPS = listOf(Color(0xFF166534), Color(0xFF22C55E), Color(0xFFEA
 private val VOC_STOPS = listOf(Color(0xFFFFF3B0), Color(0xFFFECC5C), Color(0xFFFD8D3C), Color(0xFFE31A1C))
 private val HUM_STOPS = listOf(Color(0xFFDBEAFE), Color(0xFF60A5FA), Color(0xFF1D4ED8))
 private val MIST_STOPS = listOf(Color(0xFFCCFBF1), Color(0xFF2DD4BF), Color(0xFF0F766E))
+/** Plotly "Viridis" (dashboard's formaldehyde scale). */
+private val VIRIDIS_STOPS = listOf(Color(0xFF440154), Color(0xFF3B528B), Color(0xFF21918C), Color(0xFF5EC962), Color(0xFFFDE725))
 
 @Composable
 private fun MonthlyContent(m: MonthlyReport, onOpenDay: (LocalDate) -> Unit) {
@@ -888,19 +961,7 @@ private fun MonthlyContent(m: MonthlyReport, onOpenDay: (LocalDate) -> Unit) {
     RoutineCard(m)
     IjpCard(m)
     EpisodesCard(m.episodes)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TierDonutCard(cur, prev, Modifier.weight(1f))
-        DominantDonutCard(cur, prev, Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun CardHeader(icon: ImageVector, title: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-    }
+    DonutPair(cur, prev)
 }
 
 @Composable
@@ -908,7 +969,7 @@ private fun MonthlyTakeawaysCard(m: MonthlyReport) {
     val s = m.current
     val withData = m.days.withIndex().filter { it.value.hasData }
     ReportCard {
-        CardTitle("Instant takeaways")
+        CardHeader(Icons.Rounded.AutoAwesome, "Instant takeaways")
         Takeaway(if (s.goodPct >= 95) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
             if (s.goodPct >= 95) GOOD_GREEN else AMBER,
             "Good air for %.1f%% of the month (%d days logged).".format(s.goodPct, withData.size))
@@ -1055,14 +1116,18 @@ private fun RoutineCard(m: MonthlyReport) {
     var metric by rememberSaveable { mutableStateOf("pm25") }
     val grid = m.routine.getValue(metric)
     val values = grid.flatten().filterNotNull()
-    val (stops, lo, hi, unit, label) = when (metric) {
-        "pm25" -> RoutineScale(PM_STOPS, 0.0, maxOf(35.0, values.maxOrNull() ?: 0.0), "µg/m³", "PM2.5")
-        "voc" -> RoutineScale(VOC_STOPS, 0.0, maxOf(2.0, values.maxOrNull() ?: 0.0), "index", "VOC")
-        "humidity_pct" -> RoutineScale(HUM_STOPS, values.minOrNull() ?: 30.0, maxOf((values.minOrNull() ?: 30.0) + 1, values.maxOrNull() ?: 60.0), "%", "Humidity")
-        else -> RoutineScale(MIST_STOPS, 0.0, 100.0, "%", "Mist")
+    val vMin = values.minOrNull()
+    val vMax = values.maxOrNull() ?: 0.0
+    // Same colour scales as the dashboard's ROUTINE_METRIC_OPTIONS; PM scales reach at least PM_SCALE_MAX.
+    val (stops, lo, hi, unit) = when (metric) {
+        "pm25" -> RoutineScale(PM_STOPS, 0.0, maxOf(35.0, vMax), "µg/m³")
+        "pm10" -> RoutineScale(PM_STOPS, 0.0, maxOf(50.0, vMax), "µg/m³")
+        "voc", "nox" -> RoutineScale(VOC_STOPS, 0.0, maxOf(2.0, vMax), "index")
+        "hcho" -> RoutineScale(VIRIDIS_STOPS, 0.0, maxOf(0.02, vMax), "mg/m³")
+        "humidity_pct" -> RoutineScale(HUM_STOPS, vMin ?: 30.0, maxOf((vMin ?: 30.0) + 1, values.maxOrNull() ?: 60.0), "%")
+        else -> RoutineScale(MIST_STOPS, 0.0, 100.0, "%")
     }
     val empty = MaterialTheme.colorScheme.surfaceContainerHighest
-    val icons = mapOf("pm25" to Icons.Rounded.Grain, "voc" to Icons.Rounded.Science, "humidity_pct" to Icons.Rounded.WaterDrop, "mist" to Icons.Rounded.Opacity)
 
     ReportCard {
         CardHeader(Icons.Rounded.Schedule, "Daily rhythm · weekday × hour")
@@ -1071,8 +1136,8 @@ private fun RoutineCard(m: MonthlyReport) {
                 FilterChip(
                     selected = metric == k,
                     onClick = { metric = k },
-                    label = { Text(when (k) { "pm25" -> "PM2.5"; "voc" -> "VOC"; "humidity_pct" -> "Humidity"; else -> "Mist" }) },
-                    leadingIcon = { Icon(icons.getValue(k), contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(routineLabel(k)) },
+                    leadingIcon = { Icon(routineIcon(k), contentDescription = null, modifier = Modifier.size(16.dp)) },
                 )
             }
         }
@@ -1096,12 +1161,24 @@ private fun RoutineCard(m: MonthlyReport) {
                     modifier = Modifier.weight(1f))
             }
         }
-        val fmt = if (metric == "voc") "%.1f" else "%.0f"
-        ScaleLegend(stops, fmt.format(lo), "${fmt.format(hi)} $unit · $label")
+        val fmt = when (metric) { "voc", "nox" -> "%.1f"; "hcho" -> "%.3f"; else -> "%.0f" }
+        ScaleLegend(stops, fmt.format(lo), "${fmt.format(hi)} $unit · ${routineLabel(metric)}")
     }
 }
 
-private data class RoutineScale(val stops: List<Color>, val lo: Double, val hi: Double, val unit: String, val label: String)
+private fun routineLabel(k: String): String = when (k) {
+    "humidity_pct" -> "Humidity"
+    "mist" -> "Mist"
+    else -> POLLUTANT_LABELS.getValue(k)
+}
+
+private fun routineIcon(k: String): ImageVector = when (k) {
+    "humidity_pct" -> Icons.Rounded.WaterDrop
+    "mist" -> Icons.Rounded.Opacity
+    else -> pollutantIcon(k)
+}
+
+private data class RoutineScale(val stops: List<Color>, val lo: Double, val hi: Double, val unit: String)
 
 // --- IJP (Polish air quality index) ------------------------------------------------------------
 
