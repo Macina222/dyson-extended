@@ -54,6 +54,12 @@ object AppSettings {
         private set
     var humBand by mutableStateOf(DEFAULT_HUM_BAND)
         private set
+    /** Quick Tiles on Now, in order (max 3); empty by default. */
+    var quickTiles by mutableStateOf<List<QuickTile>>(emptyList())
+        private set
+    /** false = the whole Quick Tiles section is hidden on Now. */
+    var quickTilesVisible by mutableStateOf(true)
+        private set
     /** Bumped by [resetToDefaults], so text fields know to show the default values again. */
     var resetCount by mutableStateOf(0)
         private set
@@ -71,6 +77,8 @@ object AppSettings {
         thresholds = DEFAULT_THRESHOLDS.mapValues { (k, v) -> prefs.double("thr_$k", v) }
         tempComfort = prefs.double("temp_lo", DEFAULT_TEMP_COMFORT.start)..prefs.double("temp_hi", DEFAULT_TEMP_COMFORT.endInclusive)
         humBand = prefs.double("hum_lo", DEFAULT_HUM_BAND.start)..prefs.double("hum_hi", DEFAULT_HUM_BAND.endInclusive)
+        quickTiles = parseQuickTiles(prefs.getString("quick_tiles", null))
+        quickTilesVisible = prefs.getBoolean("quick_tiles_visible", true)
     }
 
     fun updateThemeMode(mode: ThemeMode) {
@@ -122,10 +130,21 @@ object AppSettings {
         prefs.edit().putDouble("hum_lo", range.start).putDouble("hum_hi", range.endInclusive).apply()
     }
 
-    /** Back to the defaults (General options and the collector address are kept). */
+    fun updateQuickTiles(list: List<QuickTile>) {
+        quickTiles = list
+        prefs.edit().putString("quick_tiles", list.serialize()).apply()
+    }
+
+    fun updateQuickTilesVisible(visible: Boolean) {
+        quickTilesVisible = visible
+        prefs.edit().putBoolean("quick_tiles_visible", visible).apply()
+    }
+
+    /** Back to the defaults (theme, chart range and the collector address are kept; Quick Tiles go back to none). */
     fun resetToDefaults() {
         prefs.edit()
             .remove("room_m3").remove("room_known").remove("temp_lo").remove("temp_hi").remove("hum_lo").remove("hum_hi")
+            .remove("quick_tiles").remove("quick_tiles_visible")
             .apply { DEFAULT_THRESHOLDS.keys.forEach { remove("thr_$it") } }
             .apply()
         roomVolumeM3 = DEFAULT_ROOM_M3
@@ -133,6 +152,8 @@ object AppSettings {
         thresholds = DEFAULT_THRESHOLDS
         tempComfort = DEFAULT_TEMP_COMFORT
         humBand = DEFAULT_HUM_BAND
+        quickTiles = emptyList()
+        quickTilesVisible = true
         resetCount++
     }
 
