@@ -1,13 +1,36 @@
-# Dyson PH2 Extended Monitoring & Analytics
+# Dyson PH2 Extended
 
-An end-to-end environmental monitoring, analytics, and predictive maintenance dashboard for the **Dyson Purifier Humidify+Cool Formaldehyde (PH2)**.
+An **Android app** for monitoring, analysing and predicting maintenance of the **Dyson Purifier Humidify+Cool Formaldehyde (PH2)**, fed by a small always-on collector that logs the purifier over local MQTT. A desktop Streamlit dashboard with deeper analytics is included as a companion.
 
-## Dashboard screenshots
+## Android app
+
+<p align="center">
+  <img src="img/android/now.png" width="32%" alt="Now: air quality, quick tiles, climate">
+  <img src="img/android/outside.png" width="32%" alt="Outside: indoor vs outdoor air, 12 h forecast, airing advice">
+  <img src="img/android/state.png" width="32%" alt="Purifier state and maintenance predictions">
+</p>
+<p align="center">
+  <img src="img/android/charts.png" width="32%" alt="Charts: full history with spike markers">
+  <img src="img/android/spikes.png" width="32%" alt="Spikes with suspected cause">
+  <img src="img/android/reports.png" width="32%" alt="Daily report">
+</p>
+
+- **Now** — overall air quality with a 6 h severity chart, user-chosen **Quick tiles** (water tank, filter, outside air, airing window, …), temperature and humidity comfort, five sensors with 6 h sparklines.
+- **Outside** — indoor vs outdoor air (GIOŚ station + Open-Meteo), 12 h forecast in Polish air-quality-index colours, the best time to air the flat, storm / wind / smog warnings.
+- **State** — purifier settings at a glance and maintenance predictions for the filter, water tank and deep clean (same calculations as the dashboard).
+- **Charts** — the full history kept on the phone (6 h – 7 days), touch to read values, min / avg / P95 / max, and **pollution spikes with a suspected cause** (your note, cooking, cleaning, an open window, sprays) marked as ongoing or past.
+- **Reports** — day, week and month: score vs the previous period, takeaways, time in each air-quality class (Dyson or Polish IJP), routine heatmap, calendar, pollution episodes and recovery time.
+- Material 3 Expressive, swipe between tabs, predictive back, works offline from its local copy.
+
+The app reads the collector's REST API (`collector/api.py`) over Tailscale. Build it from `android/` in Android Studio and set the collector address in **Settings → Advanced**.
+
+## Desktop dashboard
+
 ![Podgląd głównego okna Dyson Extended](img/right_now.png)
 ![Podgląd głównego okna Dyson Extended](img/quick_summary.png)
 ![Podgląd głównego okna Dyson Extended](img/deep_dive.png)
 
-## Features
+### Dashboard features
 
 - **Overview Tab (`RIGHT NOW` & `CURRENT STATE`)**
   - Real-time AQI hero card and per-pollutant cards (`PM2.5`, `PM10`, `VOC`, `NO₂`, `HCHO`) with configurable sparkline windows (`3h` / `6h` / `12h` / `24h` in the gear menu).
@@ -33,6 +56,7 @@ An end-to-end environmental monitoring, analytics, and predictive maintenance da
 
 | Component | Purpose |
 | --- | --- |
+| `android/` | Android app (Jetpack Compose, Material 3 Expressive) reading the collector API |
 | `app.py` | Streamlit dashboard reading `~/Dyson/env.csv` |
 | `collector/logger.py` | Local MQTT telemetry logger appending 1-minute rows to `env.csv` |
 | `collector/api.py` | Lightweight REST API (`:8000`) & mobile status endpoint |
