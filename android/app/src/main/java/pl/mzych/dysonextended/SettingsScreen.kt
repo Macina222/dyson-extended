@@ -121,7 +121,7 @@ private enum class SettingsPage(val label: String) { SETTINGS("Settings"), ABOUT
 
 /** Full-page Settings, opened from the gear button in the top-right corner. Changes save at once. */
 @Composable
-fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
     Surface(modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
@@ -156,7 +156,7 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, modifier: Modifier = 
                     Spacer(Modifier.height(16.dp))
                     return@Column
                 }
-                GeneralSection()
+                GeneralSection(onEditQuickTiles)
                 RoomSection()
                 ComfortSection()
                 ThresholdSection()
@@ -199,7 +199,7 @@ private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = n
 // --- General -----------------------------------------------------------------------------------
 
 @Composable
-private fun GeneralSection() {
+private fun GeneralSection(onEditQuickTiles: () -> Unit) {
     SettingsCard(Icons.Rounded.Tune, "General") {
         Text("Theme", style = MaterialTheme.typography.titleSmall)
         SegmentedChoice(
@@ -217,6 +217,15 @@ private fun GeneralSection() {
         )
         Text("Charts opens with this range.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Quick tiles", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Show Quick Tiles on Now", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Switch(checked = AppSettings.quickTilesVisible, onCheckedChange = AppSettings::updateQuickTilesVisible)
+        }
+        OutlinedButton(onClick = onEditQuickTiles) {
+            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("Edit Quick Tiles", modifier = Modifier.padding(start = 8.dp))
+        }
     }
 }
 

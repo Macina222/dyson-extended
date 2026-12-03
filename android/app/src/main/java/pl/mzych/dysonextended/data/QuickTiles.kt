@@ -97,8 +97,8 @@ fun tileContent(tile: QuickTile, inp: TileInputs): TileContent {
         QuickTile.OUTSIDE -> {
             val o = inp.outdoor
             val pm = o?.pm25
-            val value = pm?.let { "%.0f".format(it) + (o.tempC?.let { t -> " · %.0f °C".format(t) } ?: "") }
-            tc(value, "Outside PM2.5", TileTarget.OUTSIDE, color = pm?.let { IJP_LEVELS[ijpClassPm25(it)].color })
+            val caption = "PM2.5 outside" + (o?.tempC?.let { t -> " · %.0f °C".format(t) } ?: "")
+            tc(pm?.let { "%.0f".format(it) }, caption, TileTarget.OUTSIDE, color = pm?.let { IJP_LEVELS[ijpClassPm25(it)].color })
         }
         QuickTile.AIRING ->
             tc(inp.outlook?.let { it.best?.whenText ?: "Not today" }, "Airing window", TileTarget.OUTSIDE)

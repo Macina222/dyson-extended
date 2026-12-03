@@ -92,6 +92,13 @@ fun DysonApp() {
     // and from which screen edge it started. The page under the finger follows these.
     var settingsBack by remember { mutableStateOf(BackPreview()) }
     var tabBack by remember { mutableStateOf(BackPreview()) }
+    // Quick Tiles editor: a full page over the tabs (and over Settings when opened from there).
+    var tilesEditorOpen by rememberSaveable { mutableStateOf(false) }
+    var tilesBack by remember { mutableStateOf(BackPreview()) }
+    val openTilesEditor = {
+        tilesBack = BackPreview()
+        tilesEditorOpen = true
+    }
 
     // Back on Settings: the page shrinks with the finger, then closes when you let go.
     PredictiveBackHandler(enabled = settingsOpen) { events ->
@@ -103,8 +110,19 @@ fun DysonApp() {
             throw e
         }
     }
+    // Back on the editor: same shrink as Settings; whatever was under it (Settings or the tabs) shows again.
+    // Declared after the Settings handler, so it wins while both are enabled.
+    PredictiveBackHandler(enabled = tilesEditorOpen) { events ->
+        try {
+            events.collect { tilesBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
+            tilesEditorOpen = false
+        } catch (e: CancellationException) {
+            tilesBack = BackPreview()
+            throw e
+        }
+    }
     // Back on any tab other than Now goes to Now first; on Now it leaves the app (system animation).
-    PredictiveBackHandler(enabled = !settingsOpen && pager.targetPage != AppTab.NOW.ordinal) { events ->
+    PredictiveBackHandler(enabled = !settingsOpen && !tilesEditorOpen && pager.targetPage != AppTab.NOW.ordinal) { events ->
         try {
             events.collect { tabBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
             scope.launch { pager.slideTo(AppTab.NOW.ordinal, motion.defaultSpatialSpec()) }
@@ -133,7 +151,19 @@ fun DysonApp() {
             SettingsScreen(
                 nowModel = nowModel,
                 onBack = { settingsOpen = false },
+                onEditQuickTiles = openTilesEditor,
                 modifier = Modifier.predictiveBack(settingsBack),
+            )
+        }
+        AnimatedVisibility(
+            visible = tilesEditorOpen,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+        ) {
+            QuickTilesEditor(
+                inputs = rememberTileInputs(nowModel, tipsModel),
+                onBack = { tilesEditorOpen = false },
+                modifier = Modifier.predictiveBack(tilesBack),
             )
         }
     }
