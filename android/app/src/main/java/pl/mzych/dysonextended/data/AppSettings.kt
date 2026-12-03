@@ -54,6 +54,12 @@ object AppSettings {
         private set
     var humBand by mutableStateOf(DEFAULT_HUM_BAND)
         private set
+    /** true once the Welcome Screen was answered (Set up / I already have a collector / Skip). */
+    var onboardingSeen by mutableStateOf(false)
+        private set
+    /** Collector device chosen in the setup guide; null = not chosen yet. */
+    var onboardingDevice by mutableStateOf<CollectorDevice?>(null)
+        private set
     /** Quick Tiles on Now, in order (max 3); empty by default. */
     var quickTiles by mutableStateOf<List<QuickTile>>(emptyList())
         private set
@@ -80,6 +86,9 @@ object AppSettings {
         thresholds = DEFAULT_THRESHOLDS.mapValues { (k, v) -> prefs.double("thr_$k", v) }
         tempComfort = prefs.double("temp_lo", DEFAULT_TEMP_COMFORT.start)..prefs.double("temp_hi", DEFAULT_TEMP_COMFORT.endInclusive)
         humBand = prefs.double("hum_lo", DEFAULT_HUM_BAND.start)..prefs.double("hum_hi", DEFAULT_HUM_BAND.endInclusive)
+        // Installs from before the Welcome Screen (they already have an address) never get it later.
+        onboardingSeen = prefs.getBoolean("onboarding_seen", false) || collectorUrl.isNotBlank()
+        onboardingDevice = CollectorDevice.entries.firstOrNull { it.name == prefs.getString("onboarding_device", null) }
         quickTiles = parseQuickTiles(prefs.getString("quick_tiles", null))
         quickTilesVisible = prefs.getBoolean("quick_tiles_visible", true)
     }
@@ -131,6 +140,17 @@ object AppSettings {
     fun updateHumBand(range: ClosedFloatingPointRange<Double>) {
         humBand = range
         prefs.edit().putDouble("hum_lo", range.start).putDouble("hum_hi", range.endInclusive).apply()
+    }
+
+    fun markOnboardingSeen() {
+        onboardingSeen = true
+        prefs.edit().putBoolean("onboarding_seen", true).apply()
+    }
+
+    /** null = "Computer" tapped but its system not picked yet. */
+    fun updateOnboardingDevice(device: CollectorDevice?) {
+        onboardingDevice = device
+        prefs.edit().putString("onboarding_device", device?.name).apply()
     }
 
     fun updateQuickTiles(list: List<QuickTile>) {

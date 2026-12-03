@@ -82,6 +82,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -125,7 +126,13 @@ private enum class SettingsPage(val label: String) { SETTINGS("Settings"), ABOUT
 
 /** Full-page Settings, opened from the gear button in the top-right corner. Changes save at once. */
 @Composable
-fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(
+    nowModel: NowModel,
+    onBack: () -> Unit,
+    onEditQuickTiles: () -> Unit,
+    onOpenGuide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
     Surface(modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
@@ -144,7 +151,7 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () 
             )
             // Each page keeps its own scroll position.
             val settingsScroll = rememberScrollState()
-            // Advanced is folded by default; "Go to setup" unfolds it and scrolls to the collector address.
+            // Advanced is folded by default; "Enter address" unfolds it and scrolls to the collector address.
             var advancedOpen by rememberSaveable { mutableStateOf(false) }
             val collectorCard = remember { BringIntoViewRequester() }
             val scope = rememberCoroutineScope()
@@ -165,7 +172,7 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () 
                     return@Column
                 }
                 if (AppSettings.collectorUrl.isBlank()) {
-                    SetupNeededBanner(onGoToSetup = {
+                    SetupNeededBanner(onOpenGuide = onOpenGuide, onGoToSetup = {
                         advancedOpen = true
                         scope.launch {
                             delay(400)   // let Advanced unfold first
@@ -185,7 +192,7 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () 
                     Text("Reset to defaults", modifier = Modifier.padding(start = 8.dp))
                 }
                 HomeLocationSection()
-                AdvancedSection(nowModel, advancedOpen, { advancedOpen = it }, collectorCard)
+                AdvancedSection(nowModel, advancedOpen, { advancedOpen = it }, collectorCard, onOpenGuide)
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -217,7 +224,7 @@ private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = n
 
 /** Top of Settings while no collector address is saved: what's missing + a jump to it. */
 @Composable
-private fun SetupNeededBanner(onGoToSetup: () -> Unit) {
+private fun SetupNeededBanner(onOpenGuide: () -> Unit, onGoToSetup: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -233,7 +240,10 @@ private fun SetupNeededBanner(onGoToSetup: () -> Unit) {
                     modifier = Modifier.padding(start = 8.dp))
             }
             Text("Enter your collector's address to see your purifier's data.", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onGoToSetup) { Text("Go to setup") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenGuide) { Text("Set up collector") }
+                OutlinedButton(onClick = onGoToSetup) { Text("Enter address") }
+            }
         }
     }
 }
@@ -442,6 +452,7 @@ private fun AdvancedSection(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     collectorCard: BringIntoViewRequester,
+    onOpenGuide: () -> Unit,
 ) {
     val motion = MaterialTheme.motionScheme
     val arrowTurn by animateFloatAsState(if (expanded) 180f else 0f, motion.defaultSpatialSpec(), label = "arrow")
@@ -466,7 +477,7 @@ private fun AdvancedSection(
             exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.bringIntoViewRequester(collectorCard)) { CollectorSection(nowModel) }
+                Box(Modifier.bringIntoViewRequester(collectorCard)) { CollectorSection(nowModel, onOpenGuide) }
                 DiagnoseSection()
             }
         }
@@ -527,10 +538,11 @@ private fun CheckRow(r: CheckResult) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CollectorSection(nowModel: NowModel) {
+private fun CollectorSection(nowModel: NowModel, onOpenGuide: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf(AppSettings.collectorUrl) }
+    // Follows the saved address, so a change made in the setup guide (opened from here) shows up at once.
+    var url by remember(AppSettings.collectorUrl) { mutableStateOf(AppSettings.collectorUrl) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var redownloading by remember { mutableStateOf(false) }
@@ -580,6 +592,8 @@ private fun CollectorSection(nowModel: NowModel) {
                 Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 6.dp))
             }
         }
+
+        TextButton(onClick = onOpenGuide) { Text("Setup guide") }
 
         // Collector phone battery, from the last /api/now.
         val d = nowModel.data

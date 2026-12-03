@@ -38,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +51,8 @@ import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import pl.mzych.dysonextended.data.AppSettings
+import pl.mzych.dysonextended.data.guideSteps
+import pl.mzych.dysonextended.data.showWelcome
 import pl.mzych.dysonextended.data.ThemeMode
 import pl.mzych.dysonextended.ui.theme.DysonExtendedTheme
 
@@ -93,6 +96,22 @@ fun DysonApp() {
     // and from which screen edge it started. The page under the finger follows these.
     var settingsBack by remember { mutableStateOf(BackPreview()) }
     var tabBack by remember { mutableStateOf(BackPreview()) }
+    // Collector setup guide (7 steps): over everything, opened from Welcome, "Collector not set up" or Settings.
+    var guideOpen by rememberSaveable { mutableStateOf(false) }
+    var guideStep by rememberSaveable { mutableIntStateOf(0) }
+    // Opened via "I already have a collector": back from the last step goes straight back to Welcome.
+    var guideJumped by rememberSaveable { mutableStateOf(false) }
+    var guideBack by remember { mutableStateOf(BackPreview()) }
+    val openGuide = { jumpToEnd: Boolean ->
+        guideJumped = jumpToEnd
+        guideStep = if (jumpToEnd) guideSteps(AppSettings.onboardingDevice).lastIndex else 0
+        guideBack = BackPreview()
+        guideOpen = true
+    }
+    fun guideStepBack() {
+        if (guideStep == 0 || (guideJumped && guideStep == guideSteps(AppSettings.onboardingDevice).lastIndex)) guideOpen = false
+        else guideStep--
+    }
     // Quick Tiles editor: a full page over the tabs (and over Settings when opened from there).
     var tilesEditorOpen by rememberSaveable { mutableStateOf(false) }
     var tilesBack by remember { mutableStateOf(BackPreview()) }
@@ -122,8 +141,17 @@ fun DysonApp() {
             throw e
         }
     }
+    // Back in the guide: one step back (the page dips with the finger), closing it from the first step.
+    PredictiveBackHandler(enabled = guideOpen) { events ->
+        try {
+            events.collect { guideBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
+            guideStepBack()
+        } finally {
+            guideBack = BackPreview()
+        }
+    }
     // Back on any tab other than Now goes to Now first; on Now it leaves the app (system animation).
-    PredictiveBackHandler(enabled = !settingsOpen && !tilesEditorOpen && pager.targetPage != AppTab.NOW.ordinal) { events ->
+    PredictiveBackHandler(enabled = !settingsOpen && !tilesEditorOpen && !guideOpen && pager.targetPage != AppTab.NOW.ordinal) { events ->
         try {
             events.collect { tabBack = BackPreview(it.progress, it.swipeEdge == BackEventCompat.EDGE_LEFT) }
             scope.launch { pager.slideTo(AppTab.NOW.ordinal, motion.defaultSpatialSpec()) }
@@ -143,8 +171,17 @@ fun DysonApp() {
             nowModel = nowModel,
             tipsModel = tipsModel,
             onEditTiles = openTilesEditor,
+            onOpenGuide = { openGuide(false) },
             modifier = Modifier.predictiveBack(tabBack, strength = 0.5f),
         )
+        // First run (fresh install): Welcome over the tabs until Skip or a finished setup.
+        if (showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen)) {
+            WelcomeScreen(
+                onSetUp = { openGuide(false) },
+                onHaveCollector = { openGuide(true) },
+                onSkip = AppSettings::markOnboardingSeen,
+            )
+        }
         AnimatedVisibility(
             visible = settingsOpen,
             enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
@@ -154,6 +191,7 @@ fun DysonApp() {
                 nowModel = nowModel,
                 onBack = { settingsOpen = false },
                 onEditQuickTiles = openTilesEditor,
+                onOpenGuide = { openGuide(false) },
                 modifier = Modifier.predictiveBack(settingsBack),
             )
         }
@@ -166,6 +204,23 @@ fun DysonApp() {
                 inputs = rememberTileInputs(nowModel, tipsModel),
                 onBack = { tilesEditorOpen = false },
                 modifier = Modifier.predictiveBack(tilesBack),
+            )
+        }
+        AnimatedVisibility(
+            visible = guideOpen,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+        ) {
+            GuideScreen(
+                step = guideStep,
+                onStep = { guideStep = it },
+                onBack = ::guideStepBack,
+                onClose = { guideOpen = false },
+                onFinished = {
+                    guideOpen = false
+                    nowModel.retry()
+                },
+                modifier = Modifier.predictiveBack(guideBack, strength = 0.5f),
             )
         }
     }
@@ -199,6 +254,7 @@ private fun MainTabs(
     nowModel: NowModel,
     tipsModel: TipsModel,
     onEditTiles: () -> Unit,
+    onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -218,7 +274,7 @@ private fun MainTabs(
             ) { page ->
                 // Without a collector address only Outside (public weather / air data) can show anything.
                 if (AppSettings.collectorUrl.isBlank() && AppTab.entries[page] != AppTab.OUTSIDE) {
-                    CollectorNotSetUp(onOpenSettings = onOpenSettings)
+                    CollectorNotSetUp(onOpenGuide = onOpenGuide, onOpenSettings = onOpenSettings)
                     return@HorizontalPager
                 }
                 when (AppTab.entries[page]) {

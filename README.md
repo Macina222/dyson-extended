@@ -22,7 +22,7 @@ An **Android app** for monitoring, analysing and predicting maintenance of the *
 - **Reports** — day, week and month: score vs the previous period, takeaways, time in each air-quality class (Dyson or Polish IJP), routine heatmap, calendar, pollution episodes and recovery time.
 - Material 3 Expressive, swipe between tabs, predictive back, works offline from its local copy.
 
-The app reads the collector's REST API (`collector/api.py`) over Tailscale. Build it from `android/` in Android Studio and set the collector address in **Settings → Advanced**.
+The app reads the collector's REST API (`collector/api.py`) over Tailscale. Build it from `android/` in Android Studio; on first launch it guides you through setting up the collector ([docs/collector-setup.md](docs/collector-setup.md)).
 
 ## Desktop dashboard
 
@@ -93,7 +93,8 @@ export OPENROUTER_API_KEY="sk-or-v1-..."
 
 ### 3. Collector Node (Android phone, Raspberry Pi, Linux / Windows / macOS computer)
 
-Any always-on device on the same network as your Dyson PH2:
+Step-by-step guide for every device: **[docs/collector-setup.md](docs/collector-setup.md)** (the Android app shows
+the same guide on first launch). In short, on any always-on device on the same network as your Dyson PH2:
 
 ```bash
 pip install libdyson-rest paho-mqtt

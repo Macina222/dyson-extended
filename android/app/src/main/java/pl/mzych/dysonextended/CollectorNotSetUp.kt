@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,9 +23,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-/** Shown instead of the collector-based tabs until a collector address is saved (later: onboarding). */
+/** Shown instead of the collector-based tabs until a collector address is saved: opens the setup guide. */
 @Composable
-fun CollectorNotSetUp(onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
+fun CollectorNotSetUp(onOpenGuide: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -40,14 +41,15 @@ fun CollectorNotSetUp(onOpenSettings: () -> Unit, modifier: Modifier = Modifier)
         Text("Collector not set up", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
             "This app reads your purifier through a collector — an always-on phone, Raspberry Pi or computer " +
-                "that logs it. Enter the collector's address in Settings → Advanced.",
+                "that logs it. The setup guide walks you through it, step by step.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Button(onClick = onOpenSettings) {
+        Button(onClick = onOpenGuide) { Text("Set up collector") }
+        OutlinedButton(onClick = onOpenSettings) {
             Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text("Open Settings", modifier = Modifier.padding(start = 8.dp))
+            Text("Enter address in Settings", modifier = Modifier.padding(start = 8.dp))
         }
         Text("The Outside tab already works without it.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

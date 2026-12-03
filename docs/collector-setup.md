@@ -1,0 +1,148 @@
+# Setting up the collector
+
+The **collector** is a small always-on device at home. Every minute it reads your Dyson purifier over your
+home Wi-Fi, keeps the history, and serves it to the Dyson Extended app. The app walks you through the same
+steps (first launch, or **Set up collector**); this page is the long version.
+
+## Choose the collector device
+
+- **Android phone** — an old phone that stays at home, plugged in (runs in Termux).
+- **Raspberry Pi** — any model with Wi-Fi or Ethernet, running Raspberry Pi OS.
+- **Computer** — a computer that stays on: **Windows**, **macOS** or **Linux** (the app asks which).
+
+## What you need
+
+- Your purifier on your home Wi-Fi and set up in the **MyDyson** app.
+- **Tailscale** (free) on the collector and on the phone with Dyson Extended, signed in to the same account.
+  It lets the app reach the collector from anywhere, over an encrypted connection.
+- On a phone: **Termux**, **Termux:API** and **Termux:Boot** from [F-Droid](https://f-droid.org)
+  (the Google Play versions are outdated).
+- On Linux: Python 3 and git (e.g. `sudo apt install python3-venv git`).
+- On macOS: Apple's command line tools (`xcode-select --install`, brings Python 3 and git).
+- On Windows: Python 3 from [python.org](https://www.python.org) (tick **Add python.exe to PATH**) and
+  [Git for Windows](https://git-scm.com).
+
+## Install: Android phone
+
+Open Termux and type, one line at a time (allow storage access when asked):
+
+```bash
+pkg install python python-cryptography termux-api git
+termux-setup-storage
+git clone https://github.com/Macina222/dyson-extended
+pip install libdyson-rest paho-mqtt
+```
+
+## Install: Raspberry Pi
+
+In a terminal on the Pi (or over SSH):
+
+```bash
+git clone https://github.com/Macina222/dyson-extended
+python3 -m venv ~/dyson-venv
+~/dyson-venv/bin/pip install libdyson-rest paho-mqtt
+```
+
+Raspberry Pi OS doesn't allow installing Python packages system-wide, so they go into their own folder
+(`~/dyson-venv`). Use `~/dyson-venv/bin/python` instead of `python` in the next steps.
+
+## Install: Computer
+
+**Linux / macOS** — in a terminal (the libraries go into their own folder, so they don't clash with the system's Python;
+on macOS run `xcode-select --install` first if you don't have the command line tools):
+
+```bash
+git clone https://github.com/Macina222/dyson-extended
+python3 -m venv ~/dyson-venv
+~/dyson-venv/bin/pip install libdyson-rest paho-mqtt
+```
+
+Use `~/dyson-venv/bin/python` instead of `python` in the next steps.
+
+**Windows** — in PowerShell:
+
+```powershell
+git clone https://github.com/Macina222/dyson-extended
+py -m pip install libdyson-rest paho-mqtt
+```
+
+Use `py` instead of `python` in the next steps. No git? Use **Code → Download ZIP** on GitHub and unpack it in your home folder.
+
+## Connect your purifier
+
+```bash
+cd ~/dyson-extended/collector
+python setup.py              # Pi / Linux / macOS: ~/dyson-venv/bin/python setup.py · Windows: py setup.py
+```
+
+It asks for your country, Dyson e-mail and password, the code Dyson e-mails you, which purifier to use, and
+its IP address (find it in your router's list of devices, or in the MyDyson app's device information). Then it checks that the purifier answers.
+
+> **Your data stays home.** Your Dyson password is sent only to Dyson, once, to fetch your purifier's local
+> key — it is never saved. After that the collector talks to the purifier only on your home network. There is
+> no Dyson Extended server: readings go from your collector straight to your phone.
+
+Later (in `~/dyson-extended/collector`, with the same python as above): `setup.py --ip` changes only the purifier's IP,
+`setup.py --check` tests the saved settings.
+
+## Reserve the purifier's IP
+
+The collector finds the purifier by its IP address, so it must not change. Open your router's settings
+(often `192.168.0.1` or `192.168.1.1`), find **DHCP** / **LAN**, and add an **address reservation** (static lease)
+for the purifier. If the address changes anyway, run `setup.py --ip` on the collector (see above).
+
+## Start automatically
+
+**Raspberry Pi**
+
+```bash
+cd ~/dyson-extended/collector
+~/dyson-venv/bin/python run.py --install
+sudo loginctl enable-linger $USER
+```
+
+**Linux**
+
+```bash
+cd ~/dyson-extended/collector
+~/dyson-venv/bin/python run.py --install
+sudo loginctl enable-linger $USER
+```
+
+**macOS**
+
+```bash
+cd ~/dyson-extended/collector
+~/dyson-venv/bin/python run.py --install
+```
+
+**Windows** (PowerShell)
+
+```powershell
+cd ~/dyson-extended/collector
+py run.py --install
+```
+
+On macOS and Windows it starts when you log in: turn on automatic login and turn off sleep. Without autostart:
+`run.py` without `--install` runs it in the terminal window (Ctrl+C stops it). Data and logs go to `~/DysonData`.
+
+**Android phone**
+
+```bash
+cd ~/dyson-extended/collector
+bash start.sh
+mkdir -p ~/.termux/boot
+ln -sf ~/dyson-extended/collector/start.sh ~/.termux/boot/start-dyson.sh
+```
+
+Open the Termux:Boot app once, turn off battery optimisation for Termux in Android settings, and keep the phone
+charging.
+
+## Connect the app
+
+In the Tailscale app on your phone, tap the collector and copy its address (`100.x.y.z`, or a name ending in
+`.ts.net`). In Dyson Extended paste it in the last step of the guide (or **Settings → Advanced → Collector**) and
+tap **Test connection**. `http://` and port `8000` are added for you.
+
+Not connecting? Check that Tailscale is on, on both devices, and that the collector is running
+(`systemctl --user status dyson-collector` on Linux, the `logs` folder in `~/DysonData`, or `~/logger.log` on a phone).
