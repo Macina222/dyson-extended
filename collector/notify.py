@@ -477,7 +477,13 @@ def run_once(cfg: dict, dry_run: bool = False) -> list[str]:
                 continue
             log.append(f"{key}: SEND {res['title']}")
             if not dry_run:
-                send(cfg, res["title"], res["message"], res["priority"], res["tags"])
+                try:
+                    send(cfg, res["title"], res["message"], res["priority"], res["tags"])
+                except Exception as exc:
+                    # Leave this episode closed so it retries next round, and still save the others'
+                    # state below; otherwise alerts already sent this round would be sent again.
+                    log.append(f"{key}: send failed ({exc}), will retry")
+                    continue
                 if res.get("on_sent"):
                     res["on_sent"]()
             state[key] = {"open": True, "since": now.isoformat()}
@@ -486,7 +492,10 @@ def run_once(cfg: dict, dry_run: bool = False) -> list[str]:
             if cfg.get("notify_recovery") and res.get("recovery") and not quiet:
                 log.append(f"{key}: SEND {res['recovery']}")
                 if not dry_run:
-                    send(cfg, res["recovery"], "Back within normal range.", 2, ["white_check_mark"])
+                    try:
+                        send(cfg, res["recovery"], "Back within normal range.", 2, ["white_check_mark"])
+                    except Exception as exc:  # low priority: don't retry, just keep the state save below
+                        log.append(f"{key}: recovery send failed ({exc})")
             state[key] = {"open": False, "since": now.isoformat()}
     if not dry_run:
         save_json(STATE_FILE, state)

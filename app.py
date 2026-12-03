@@ -695,7 +695,8 @@ def sparkline_svg(
 @st.cache_data
 def load_data(path: Path, mtime: float) -> pd.DataFrame:
     df = pd.read_csv(path)
-    df["timestamp"] = pd.to_datetime(df["timestamp_utc"], utc=True).dt.tz_convert(TIMEZONE)
+    df["timestamp"] = pd.to_datetime(df["timestamp_utc"], utc=True, errors="coerce").dt.tz_convert(TIMEZONE)
+    df = df.dropna(subset=["timestamp"])  # a half-written line must not break the whole dashboard
     df = df.drop(columns="timestamp_utc").sort_values("timestamp").set_index("timestamp")
     df = df[~df.index.duplicated(keep="last")]
 

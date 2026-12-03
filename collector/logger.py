@@ -68,16 +68,19 @@ last_ts = None
 def migrate_csv_header():
     if not os.path.exists(OUT):
         return
+    # Check only the header: loading the whole file (~1 KB of memory per row) at every start would
+    # need ~600 MB after a year.
     with open(OUT, "r", newline="") as f:
-        rows = list(csv.reader(f))
-    if not rows or rows[0] == COLS:
+        old_header = next(csv.reader(f), None)
+    if not old_header or old_header == COLS:
         return
-    old_header = rows[0]
     tmp = OUT + ".tmp"
-    with open(tmp, "w", newline="") as f:
+    with open(OUT, "r", newline="") as src, open(tmp, "w", newline="") as f:
+        rows = csv.reader(src)
+        next(rows)
         w = csv.writer(f)
         w.writerow(COLS)
-        for r in rows[1:]:
+        for r in rows:
             mapping = dict(zip(old_header, r))
             w.writerow([mapping.get(c, "") for c in COLS])
     os.replace(tmp, OUT)
@@ -127,12 +130,16 @@ def on_message(cl, ud, msg):
         j = json.loads(msg.payload)
     except ValueError:
         return
-    m = j.get("msg")
-    if m and m not in seen_msgs:
+    # A message without "msg" would put a None key in seen_msgs; json.dump(sort_keys) then raises,
+    # and paho ends its network thread while this process stays alive, so nothing restarts it.
+    if not isinstance(j, dict) or not j.get("msg"):
+        return
+    m = j["msg"]
+    if m not in seen_msgs:
         print(now(), "new message type:", m, "on", msg.topic.split("/")[-1], flush=True)
     seen_msgs[m] = {"topic": msg.topic.split("/", 2)[-1], "at": now()}
     dump(MSG_TYPES, seen_msgs)
-    if m and "FAULT" in m:
+    if "FAULT" in m:
         update_faults(j)
     if m == "CURRENT-STATE":
         state.update(j.get("product-state", {}))

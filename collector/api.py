@@ -129,7 +129,10 @@ def parse_row(r: dict) -> dict | None:
     ts_raw = r.get("timestamp_utc")
     if not ts_raw:
         return None
-    ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")).astimezone(TZ)
+    try:
+        ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")).astimezone(TZ)
+    except ValueError:  # half-written line (phone died mid-append): skip it, don't fail every reader
+        return None
     voc_raw = to_float(r.get("voc"))
     nox_raw = to_float(r.get("nox"))
     hcho_raw = to_float(r.get("hcho_raw"))
@@ -166,11 +169,22 @@ def parse_row(r: dict) -> dict | None:
     }
 
 
+TAIL_BYTES_PER_ROW = 256  # rows are ~115 bytes (longest seen ~200), so this always over-reads
+
+
 def load_rows(max_rows: int = 3000) -> list[dict]:
+    """The last `max_rows` readings. Reads only the end of env.csv, which grows by ~525k rows a year."""
     path = find_csv()
-    with path.open("r", encoding="utf-8", errors="replace") as f:
-        reader = csv.DictReader(f)
-        raw_rows = list(reader)[-max_rows:]
+    with path.open("rb") as f:
+        header = f.readline()
+        size = f.seek(0, os.SEEK_END)
+        start = max(len(header), size - max_rows * TAIL_BYTES_PER_ROW)
+        f.seek(start)
+        if start > len(header):
+            f.readline()  # we landed mid-line: drop that partial line
+        tail = f.read()
+    lines = (header + tail).decode("utf-8", errors="replace").splitlines()
+    raw_rows = list(csv.DictReader(lines))[-max_rows:]
     return [p for r in raw_rows if (p := parse_row(r)) is not None]
 
 
@@ -185,22 +199,27 @@ def build_rows_payload(since: int, limit: int) -> dict:
     """Every reading strictly after epoch-second `since`, oldest first, in compact row arrays.
 
     Clients call it repeatedly with `next_since` while `more` is true. Values use the same
-    app scaling as /api/now (parse_row), `t` is epoch seconds (UTC).
+    app scaling as /api/now (parse_row), `t` is epoch seconds (UTC). A timestamp logged twice
+    (e.g. by two loggers at once) is sent once, with its last value, like the dashboard's load_data.
     """
     since_iso = datetime.fromtimestamp(since, tz=ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
     path = find_csv()
-    picked = []
+    picked: dict[str, dict] = {}
     with path.open("r", encoding="utf-8", errors="replace") as f:
         for r in csv.DictReader(f):
             # ISO-8601 UTC strings sort chronologically, so filter before the (slower) parsing.
-            if (r.get("timestamp_utc") or "") > since_iso:
-                picked.append(r)
+            ts = r.get("timestamp_utc") or ""
+            if ts <= since_iso:
+                continue
+            if ts not in picked and len(picked) > limit:
+                break  # one extra row is enough to know there is "more"
+            # Drop unreadable lines here: one counted in the page but sent as nothing could leave a
+            # page with no rows, and the app stops syncing at an empty page.
+            if (p := parse_row(r)) is not None:
+                picked[ts] = p
     more = len(picked) > limit
     rows = []
-    for r in picked[:limit]:
-        p = parse_row(r)
-        if p is None:
-            continue
+    for p in list(picked.values())[:limit]:
         rows.append([int(p["ts"].timestamp())] + [p[c] if p[c] != "" else None for c in SYNC_COLUMNS[1:]])
     return {
         "columns": SYNC_COLUMNS,
@@ -457,7 +476,6 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: bytes, content_type: str):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

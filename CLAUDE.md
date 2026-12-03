@@ -9,7 +9,7 @@ Monitoring and analytics dashboard for a Dyson PH2 purifier (Purifier Humidify+C
 - **Collector** (`collector/`): runs under Termux on an always-on Android phone (SSH alias `xperia-collector`, Tailscale host `xperia-5-iii`). It talks to the purifier over local MQTT and appends one row per minute to `env.csv`.
 - **Dashboard** (`app.py`): a single-file Streamlit app on the desktop. It reads `~/Dyson/env.csv`, which Syncthing copies over from the phone's `~/storage/shared/DysonData/env.csv`.
 
-There is no test suite, linter config, or packaging. Dependencies are installed by hand (see below).
+There is no linter config or packaging. Dependencies are installed by hand (see below). Tests: `python -m unittest discover collector` (collector paging, CSV tail reads, notify quiet hours / failed sends) and the Android unit tests under `android/app/src/test`.
 
 ## Commands
 

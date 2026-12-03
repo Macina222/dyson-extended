@@ -68,6 +68,7 @@ def supervise(data_dir: Path) -> None:
                     out = open(logs / script.replace(".py", ".log"), "a")
                     procs[script] = subprocess.Popen([sys.executable, "-u", str(HERE / script)], cwd=HERE,
                                                      env=env, stdout=out, stderr=subprocess.STDOUT)
+                    out.close()  # the child keeps its own copy; leaving it open leaks one file per restart
             time.sleep(1)
     finally:
         for p in procs.values():
