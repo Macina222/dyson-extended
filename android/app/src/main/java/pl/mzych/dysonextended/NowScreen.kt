@@ -158,7 +158,8 @@ class NowModel(private val context: Context) {
             }
             // Predictions need the full history: fetch only the new rows, then recompute off the UI thread.
             runCatching {
-                HistoryStore.sync(context)
+                // Offline: still recompute from the local copy, so "today" moves on after midnight.
+                runCatching { HistoryStore.sync(context) }.onFailure { if (it is CancellationException) throw it }
                 val rows = HistoryStore.readings(context)
                 severity = withContext(Dispatchers.Default) { severitySeries(rows) }
                 historyVersion++

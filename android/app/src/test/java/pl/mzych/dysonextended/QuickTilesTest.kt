@@ -66,16 +66,19 @@ class QuickTilesTest {
         battery: Int? = 80,
         minutesAbove: Map<String, Double> = emptyMap(),
         outlookBest: AiringWindow? = null,
+        power: String = "ON",
+        auto: String = "ON",
+        fanSpeed: String = "AUTO",
     ): TileInputs {
         val device = DeviceState(
-            autoMode = "ON", nightMode = false, nightModeKnown = true, humidifierOn = true, mistActive = false,
+            autoMode = auto, nightMode = false, nightModeKnown = true, humidifierOn = true, mistActive = false,
             autoHumidity = true, waterAlertCode = waterCode, deepCleanHoursLeft = 100.0, deepCleanCycleHours = 1350.0,
             deepCleanActive = false, deepCleanMinutesLeft = null, deepCleanStage = "NONE", mistDuty24hPct = null,
             airflow = null, oscillation = null,
         )
         val now = NowData(
             "12:00", 5, "Good", "#00ff00", "pm25", "PM2.5", emptyList(), 21.0, 19.0..24.0, 45.0, 30.0..60.0, 50.0,
-            "ON", "AUTO", filterPct, waterCode == "NONE", device, battery, false,
+            power, fanSpeed, filterPct, waterCode == "NONE", device, battery, false,
         )
         val today = DayStats(
             0, 1, true, 90.0, emptyList(), emptyList(), null, emptyMap(), emptyMap(), emptyMap(), null, 0.0,
@@ -134,5 +137,27 @@ class QuickTilesTest {
         assertEquals(TileTarget.OUTSIDE, tileContent(QuickTile.AIRING, none).target)
         assertEquals(TileTarget.REPORTS, tileContent(QuickTile.TODAY, none).target)
         assertEquals(TileTarget.STATE, tileContent(QuickTile.WATER, none).target)
+    }
+
+    // --- Final review fixes --------------------------------------------------------------------
+
+    private fun window(level: InsightLevel) = AiringWindow(level, "v", LocalDateTime.parse("2026-12-03T18:00"),
+        LocalDateTime.parse("2026-12-03T21:00"), "18:00–21:00", 60.0, "")
+
+    @Test fun airing_dangerWindowIsNotToday() {
+        assertEquals("Not today", tileContent(QuickTile.AIRING, inputsWith(outlookBest = window(InsightLevel.DANGER))).value)
+        assertEquals("18:00–21:00", tileContent(QuickTile.AIRING, inputsWith(outlookBest = window(InsightLevel.WARN))).value)
+    }
+
+    @Test fun fan_manualSpeedWithoutLeadingZeros_andOff() {
+        assertEquals("4", tileContent(QuickTile.FAN, inputsWith(auto = "OFF", fanSpeed = "0004")).value)
+        assertEquals("10", tileContent(QuickTile.FAN, inputsWith(auto = "OFF", fanSpeed = "0010")).value)
+        assertEquals("Off", tileContent(QuickTile.FAN, inputsWith(power = "OFF", auto = "OFF", fanSpeed = "0004")).value)
+    }
+
+    @Test fun water_tankRemovedIsNotEmpty() {
+        val c = tileContent(QuickTile.WATER, inputsWith(waterCode = "TNKP"))
+        assertEquals("Removed", c.value)
+        assertFalse(c.alert)
     }
 }

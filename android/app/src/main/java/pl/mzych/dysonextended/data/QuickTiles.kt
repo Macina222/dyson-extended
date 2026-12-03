@@ -76,9 +76,15 @@ fun tileContent(tile: QuickTile, inp: TileInputs): TileContent {
 
     return when (tile) {
         QuickTile.WATER -> {
-            // The device saying "empty" wins over the prediction.
-            val empty = dev?.waterAlertCode == "TNKE" || now?.waterTankOk == false
-            tc(if (empty) "Empty" else inp.maintenance?.water?.ringMain, "Water tank", TileTarget.STATE, alert = empty)
+            // The device's own warning wins over the prediction: tank out (TNKP) or empty (TNKE / any other alert).
+            val removed = dev?.waterAlertCode == "TNKP"
+            val empty = !removed && (dev?.waterAlertCode == "TNKE" || now?.waterTankOk == false)
+            val value = when {
+                removed -> "Removed"
+                empty -> "Empty"
+                else -> inp.maintenance?.water?.ringMain
+            }
+            tc(value, "Water tank", TileTarget.STATE, alert = empty)
         }
         QuickTile.FILTER -> {
             val pct = now?.filterPct
@@ -101,7 +107,9 @@ fun tileContent(tile: QuickTile, inp: TileInputs): TileContent {
             tc(pm?.let { "%.0f".format(it) }, caption, TileTarget.OUTSIDE, color = pm?.let { IJP_LEVELS[ijpClassPm25(it)].color })
         }
         QuickTile.AIRING ->
-            tc(inp.outlook?.let { it.best?.whenText ?: "Not today" }, "Airing window", TileTarget.OUTSIDE)
+            // A DANGER "window" is only the least-bad hours on a smog day — Outside says "No good airing window".
+            tc(inp.outlook?.let { o -> o.best?.takeIf { it.level != InsightLevel.DANGER }?.whenText ?: "Not today" },
+                "Airing window", TileTarget.OUTSIDE)
         QuickTile.TODAY ->
             tc(inp.today?.takeIf { it.hasData }?.let { "%.0f %%".format(it.goodPct) }, "Good today", TileTarget.REPORTS)
         QuickTile.ABOVE -> {
@@ -115,7 +123,14 @@ fun tileContent(tile: QuickTile, inp: TileInputs): TileContent {
             }
         }
         QuickTile.FAN -> {
-            val value = now?.let { (if (dev?.autoMode == "ON") "AUTO" else it.fanSpeed) + if (dev?.nightMode == true) " · Night" else "" }
+            val value = now?.let {
+                when {
+                    it.power == "OFF" -> "Off"
+                    // fanSpeed is the raw MQTT value ("0004"), shown as "4" like on State.
+                    else -> (if (dev?.autoMode == "ON") "AUTO" else it.fanSpeed.trimStart('0').ifEmpty { it.fanSpeed }) +
+                        if (dev?.nightMode == true) " · Night" else ""
+                }
+            }
             tc(value, "Fan", TileTarget.STATE)
         }
         QuickTile.HUMIDIFIER -> {
