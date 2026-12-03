@@ -276,7 +276,7 @@ location” (jak w Settings → Home location) **z podpisem, że można też wpi
 albo wybór na mapie — do decyzji). Uczciwa uwaga o prywatności: przybliżone współrzędne idą do Open-Meteo i GIOŚ.
 Dziś domyślnie Warszawa; poza Polską brak GIOŚ (patrz „Warto” w Drodze do MVP).
 
-### „What's inside” w About (zapisane 3 grudnia 2026, na później)
+### „What's inside” w About ✅ (3 grudnia 2026, projekt `docs/superpowers/specs/2026-12-03-whats-inside-about-design.md`)
 W Settings → About przycisk **„What's inside”**, który otwiera te same 5 kart co na Welcome Screen
 (`LearnMoreScreen.kt`). Stamtąd ostatnia karta nie powinna prowadzić do konfiguracji, jeśli collector już
 działa (np. „Done” zamiast „Set up”).

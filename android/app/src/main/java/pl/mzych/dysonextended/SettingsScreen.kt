@@ -20,6 +20,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.runtime.LaunchedEffect
@@ -131,6 +132,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onEditQuickTiles: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenWhatsInside: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
@@ -165,7 +167,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (page == SettingsPage.ABOUT) {
-                    AboutSection()
+                    AboutSection(onOpenWhatsInside)
                     DataSourcesSection()
                     CreditsSection()
                     Spacer(Modifier.height(16.dp))
@@ -365,7 +367,7 @@ private fun HomeLocationSection() {
 private const val GITHUB_URL = "https://github.com/Macina222/dyson-extended"
 
 @Composable
-private fun AboutSection() {
+private fun AboutSection(onOpenWhatsInside: () -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     // Version from the app's build settings (versionName in app/build.gradle.kts).
@@ -393,6 +395,11 @@ private fun AboutSection() {
                 "dashboard read it over Tailscale. Hobby project, not affiliated with Dyson.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        // The same 5 cards as on the Welcome screen.
+        FilledTonalButton(onClick = onOpenWhatsInside) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("What's inside", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
+        }
         FilledTonalButton(onClick = { uriHandler.openUri(GITHUB_URL) }) {
             Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
             Text("Source code on GitHub", modifier = Modifier.padding(start = 8.dp, end = 6.dp))

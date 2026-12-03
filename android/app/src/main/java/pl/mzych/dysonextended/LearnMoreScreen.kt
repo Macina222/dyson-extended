@@ -71,9 +71,17 @@ private val GOOD = Color(0xFF22C55E)
 /**
  * "What's inside": 5 cards, swiped right, showing what Dyson Extended adds. Visuals are the app's own
  * components with sample data. [onSetUp] = "Set up" on the last card or "Skip" in the corner.
+ * Reopened from Settings → About with [collectorSet] = true, they read "Done" / "Close" and call [onClose]
+ * instead, so a configured user is not sent into the setup guide.
  */
 @Composable
-fun LearnMoreScreen(onSetUp: () -> Unit, modifier: Modifier = Modifier) {
+fun LearnMoreScreen(
+    onSetUp: () -> Unit,
+    modifier: Modifier = Modifier,
+    collectorSet: Boolean = false,
+    onClose: () -> Unit = onSetUp,
+) {
+    val finish = if (collectorSet) onClose else onSetUp
     val pager = rememberPagerState { CARDS }
     val scope = rememberCoroutineScope()
     Surface(modifier.fillMaxSize()) {
@@ -81,7 +89,7 @@ fun LearnMoreScreen(onSetUp: () -> Unit, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 Text("What's inside", style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp).weight(1f))
-                TextButton(onClick = onSetUp) { Text("Skip") }
+                TextButton(onClick = finish) { Text(if (collectorSet) "Close" else "Skip") }
             }
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
                 when (page) {
@@ -104,7 +112,7 @@ fun LearnMoreScreen(onSetUp: () -> Unit, modifier: Modifier = Modifier) {
                     else -> FeatureCard(Icons.Rounded.AutoAwesome, "Made for your phone, your way",
                         "Material 3 Expressive with colours from your wallpaper and a dark theme. Your own alert " +
                             "limits (with WHO guidance), your own Quick tiles. The collector runs on an old phone, " +
-                            "a Raspberry Pi or a computer.") { YourWayVisual(onSetUp) }
+                            "a Raspberry Pi or a computer.") { YourWayVisual(finish, if (collectorSet) "Done" else "Set up") }
                 }
             }
             Row(
@@ -269,7 +277,7 @@ private fun Arrow() {
 }
 
 @Composable
-private fun YourWayVisual(onSetUp: () -> Unit) {
+private fun YourWayVisual(onFinish: () -> Unit, finishLabel: String) {
     SampleFrame {
         Text("Theme", style = MaterialTheme.typography.titleSmall)
         // The real setting: tap to see the whole app switch (also kept, like in Settings → General).
@@ -291,7 +299,7 @@ private fun YourWayVisual(onSetUp: () -> Unit) {
         }
     }
     Spacer(Modifier.height(4.dp))
-    Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Set up") }
+    Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(finishLabel) }
     Text(
         "Not convinced yet? A demo with sample data is coming soon.",
         style = MaterialTheme.typography.bodyMedium,

@@ -96,7 +96,7 @@ fun DysonApp() {
     // and from which screen edge it started. The page under the finger follows these.
     var settingsBack by remember { mutableStateOf(BackPreview()) }
     var tabBack by remember { mutableStateOf(BackPreview()) }
-    // "What's inside" cards, opened from the Welcome Screen.
+    // "What's inside" cards, opened from the Welcome Screen or Settings → About.
     var learnMoreOpen by rememberSaveable { mutableStateOf(false) }
     // Collector setup guide (7 steps): over everything, opened from Welcome, "Collector not set up" or Settings.
     var guideOpen by rememberSaveable { mutableStateOf(false) }
@@ -143,7 +143,7 @@ fun DysonApp() {
             throw e
         }
     }
-    // Back on "What's inside": back to Welcome.
+    // Back on "What's inside": back to Welcome or Settings → About (declared after Settings, so it wins).
     PredictiveBackHandler(enabled = learnMoreOpen && !guideOpen) { events ->
         events.collect { }
         learnMoreOpen = false
@@ -191,16 +191,6 @@ fun DysonApp() {
             )
         }
         AnimatedVisibility(
-            visible = learnMoreOpen,
-            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
-            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
-        ) {
-            LearnMoreScreen(onSetUp = {
-                learnMoreOpen = false
-                openGuide(false)
-            })
-        }
-        AnimatedVisibility(
             visible = settingsOpen,
             enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
             exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
@@ -210,6 +200,7 @@ fun DysonApp() {
                 onBack = { settingsOpen = false },
                 onEditQuickTiles = openTilesEditor,
                 onOpenGuide = { openGuide(false) },
+                onOpenWhatsInside = { learnMoreOpen = true },
                 modifier = Modifier.predictiveBack(settingsBack),
             )
         }
@@ -222,6 +213,21 @@ fun DysonApp() {
                 inputs = rememberTileInputs(nowModel, tipsModel),
                 onBack = { tilesEditorOpen = false },
                 modifier = Modifier.predictiveBack(tilesBack),
+            )
+        }
+        // "What's inside" (from Welcome or Settings → About), above Settings and the editor, below the guide.
+        AnimatedVisibility(
+            visible = learnMoreOpen,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+        ) {
+            LearnMoreScreen(
+                onSetUp = {
+                    learnMoreOpen = false
+                    openGuide(false)
+                },
+                collectorSet = AppSettings.collectorUrl.isNotBlank(),
+                onClose = { learnMoreOpen = false },
             )
         }
         AnimatedVisibility(
