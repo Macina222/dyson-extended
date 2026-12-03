@@ -20,6 +20,7 @@ object AppSettings {
     const val DEFAULT_ROOM_M3 = 45.0
     const val DEFAULT_HOME_LAT = 52.1653
     const val DEFAULT_HOME_LON = 21.0903
+    const val HOME_FROM_PHONE = "From this phone"
     val DEFAULT_THRESHOLDS = mapOf("pm25" to 15.0, "pm10" to 45.0, "voc" to 4.0, "nox" to 4.0, "hcho" to 0.100)
     val DEFAULT_TEMP_COMFORT = 19.0..24.0
     val DEFAULT_HUM_BAND = 30.0..60.0           // HUM_FLOOR / HUM_CEIL
@@ -40,9 +41,10 @@ object AppSettings {
         private set
     var homeLon by mutableStateOf(DEFAULT_HOME_LON)
         private set
-    /** true once the user saved the phone's position as home. */
-    var homeFromPhone by mutableStateOf(false)
+    /** Name of the home place: "Krakow, Poland", "From this phone", or "" = the default (Warsaw). */
+    var homeLabel by mutableStateOf("")
         private set
+    val homeIsDefault: Boolean get() = homeLabel.isEmpty()
     var roomVolumeM3 by mutableStateOf(DEFAULT_ROOM_M3)
         private set
     /** false = "I don't know my room's volume": the air-changes estimate is hidden. */
@@ -80,7 +82,9 @@ object AppSettings {
         )
         homeLat = prefs.double("home_lat", DEFAULT_HOME_LAT)
         homeLon = prefs.double("home_lon", DEFAULT_HOME_LON)
-        homeFromPhone = prefs.getBoolean("home_from_phone", false)
+        // Before town search only the phone's position could be saved (home_from_phone).
+        homeLabel = prefs.getString("home_label", null)
+            ?: if (prefs.getBoolean("home_from_phone", false)) HOME_FROM_PHONE else ""
         roomVolumeM3 = prefs.double("room_m3", DEFAULT_ROOM_M3)
         roomVolumeKnown = prefs.getBoolean("room_known", true)
         thresholds = DEFAULT_THRESHOLDS.mapValues { (k, v) -> prefs.double("thr_$k", v) }
@@ -103,14 +107,16 @@ object AppSettings {
         prefs.edit().putString("chart_range", key).apply()
     }
 
-    fun updateHomeLocation(lat: Double, lon: Double, fromPhone: Boolean) {
+    /** [label] = what Settings shows ("" = the default place). */
+    fun updateHomeLocation(lat: Double, lon: Double, label: String) {
         homeLat = lat
         homeLon = lon
-        homeFromPhone = fromPhone
-        prefs.edit().putDouble("home_lat", lat).putDouble("home_lon", lon).putBoolean("home_from_phone", fromPhone).apply()
+        homeLabel = label
+        prefs.edit().putDouble("home_lat", lat).putDouble("home_lon", lon).putString("home_label", label)
+            .remove("home_from_phone").apply()
     }
 
-    fun resetHomeLocation() = updateHomeLocation(DEFAULT_HOME_LAT, DEFAULT_HOME_LON, fromPhone = false)
+    fun resetHomeLocation() = updateHomeLocation(DEFAULT_HOME_LAT, DEFAULT_HOME_LON, label = "")
 
     fun updateCollectorUrl(url: String) {
         collectorUrl = normalizeCollectorUrl(url)

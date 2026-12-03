@@ -101,4 +101,13 @@ class OnboardingTest {
         assertTrue(steps[i].commands.last().endsWith("setup.py --notify"))
         assertTrue(steps[i].note.orEmpty().contains("ntfy.sh"))
     }
+
+    /** Optional step right before connecting the app: home location for the Outside tab. */
+    @Test fun homeLocationStepIsOptionalBeforeConnectApp() = devices.forEach { d ->
+        val steps = guideSteps(d)
+        val i = steps.indexOfFirst { it.id == StepId.HOME_LOCATION }
+        assertEquals(steps.indexOfFirst { it.id == StepId.CONNECT_APP } - 1, i)
+        assertTrue(steps[i].optional)
+        assertEquals("home-location", steps[i].anchor)
+    }
 }

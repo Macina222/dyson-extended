@@ -16,17 +16,10 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.ui.platform.LocalUriHandler
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.runtime.LaunchedEffect
-import pl.mzych.dysonextended.data.GiosStation
-import pl.mzych.dysonextended.data.nearestStation
-import java.util.Locale
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HealthAndSafety
@@ -285,80 +278,13 @@ private fun GeneralSection(onEditQuickTiles: () -> Unit) {
 
 // --- Home location (for the Tips tab) ----------------------------------------------------------
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HomeLocationSection() {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var station by remember { mutableStateOf<GiosStation?>(null) }
-    var stationFailed by remember { mutableStateOf(false) }
-    val lat = AppSettings.homeLat
-    val lon = AppSettings.homeLon
-
-    // Nearest GIOŚ station for the saved location (refreshes when the location changes).
-    LaunchedEffect(lat, lon) {
-        stationFailed = false
-        station = runCatching { nearestStation(lat, lon) }.getOrNull()
-        stationFailed = station == null
-    }
-
-    fun readLocation() {
-        scope.launch {
-            if (!isLocationOn(context)) {
-                message = "Location is off on this phone — turn it on in quick settings, then try again."
-                return@launch
-            }
-            busy = true
-            val loc = runCatching { currentLocationOnce(context) }.getOrNull()
-            if (loc != null) {
-                AppSettings.updateHomeLocation(loc.latitude, loc.longitude, fromPhone = true)
-                message = "Saved — the Outside tab now uses this place."
-            } else {
-                message = "Couldn't get the location — kept the previous one."
-            }
-            busy = false
-        }
-    }
-    // Asks for approximate location only when the button is tapped.
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) readLocation() else message = "Location permission denied — kept the previous one."
-    }
-
     SettingsCard(Icons.Rounded.Home, "Home location", "Outdoor air and weather on the Outside tab are for this place.") {
-        Text(
-            "%.3f, %.3f · %s".format(Locale.ENGLISH, lat, lon, if (AppSettings.homeFromPhone) "set from this phone" else "default (Warsaw)"),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Sensors, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp))
-            Text(
-                when {
-                    station != null -> "Nearest GIOŚ station: ${station!!.name} · ${"%.1f".format(station!!.km)} km"
-                    stationFailed -> "Nearest GIOŚ station: unavailable (no connection?)"
-                    else -> "Nearest GIOŚ station: …"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp),
-            )
+        HomeLocationPicker()
+        OutlinedButton(enabled = !AppSettings.homeIsDefault, onClick = AppSettings::resetHomeLocation) {
+            Text("Reset to default (Warsaw)")
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(enabled = !busy, onClick = { permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
-                Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("Use my current location", modifier = Modifier.padding(start = 8.dp))
-            }
-            if (busy) LoadingIndicator(Modifier.size(28.dp))
-        }
-        Text("Tap this while you're at home.", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(enabled = !busy && AppSettings.homeFromPhone, onClick = {
-            AppSettings.resetHomeLocation()
-            message = "Back to the default (Warsaw)."
-        }) { Text("Reset to default") }
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

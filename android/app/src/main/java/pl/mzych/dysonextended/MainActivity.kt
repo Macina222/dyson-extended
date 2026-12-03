@@ -98,7 +98,7 @@ fun DysonApp() {
     var tabBack by remember { mutableStateOf(BackPreview()) }
     // "What's inside" cards, opened from the Welcome Screen or Settings → About.
     var learnMoreOpen by rememberSaveable { mutableStateOf(false) }
-    // Collector setup guide (7 steps): over everything, opened from Welcome, "Collector not set up" or Settings.
+    // Collector setup guide: over everything, opened from Welcome, "Collector not set up" or Settings.
     var guideOpen by rememberSaveable { mutableStateOf(false) }
     var guideStep by rememberSaveable { mutableIntStateOf(0) }
     // Opened via "I already have a collector": back from the last step goes straight back to Welcome.

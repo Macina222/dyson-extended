@@ -1,7 +1,7 @@
 package pl.mzych.dysonextended.data
 
 /**
- * Content of the collector setup guide (Welcome → 7 steps), per collector device. Keep it in sync with
+ * Content of the collector setup guide (Welcome → 9 steps), per collector device. Keep it in sync with
  * docs/collector-setup.md (same steps, commands and anchors) and with collector/setup.py / run.py / start.sh.
  */
 /** Where the collector runs. A computer is chosen in two taps: "Computer", then its system. */
@@ -13,7 +13,7 @@ enum class CollectorDevice(val label: String, val hint: String, val isComputer: 
     WINDOWS("Windows", "Windows 10 or 11", isComputer = true),
 }
 
-enum class StepId { DEVICE, NEEDS, INSTALL, CONNECT_PURIFIER, RESERVE_IP, START, NOTIFY, CONNECT_APP }
+enum class StepId { DEVICE, NEEDS, INSTALL, CONNECT_PURIFIER, RESERVE_IP, START, NOTIFY, HOME_LOCATION, CONNECT_APP }
 
 data class GuideStep(
     val id: StepId,
@@ -35,7 +35,7 @@ private const val DOC_URL = "$REPO_URL/blob/main/docs/collector-setup.md"
 val GUIDE_ANCHORS = setOf(
     "choose-the-collector-device", "what-you-need", "install-android-phone", "install-raspberry-pi",
     "install-computer", "connect-your-purifier", "reserve-the-purifiers-ip", "start-automatically", "notifications",
-    "connect-the-app",
+    "home-location", "connect-the-app",
 )
 
 fun githubLink(anchor: String): String = "$DOC_URL#$anchor"
@@ -47,7 +47,7 @@ const val PRIVACY_NOTE = "Your data stays home. Your Dyson password is sent only
     "purifier's local key — it is never saved. After that the collector talks to the purifier only on your home " +
     "network. There is no Dyson Extended server: readings go from your collector straight to your phone."
 
-/** The 8 steps; [device] == null (not chosen yet) gives generic wording with the Linux commands. */
+/** The 9 steps; [device] == null (not chosen yet) gives generic wording with the Linux commands. */
 fun guideSteps(device: CollectorDevice?): List<GuideStep> {
     val d = device ?: CollectorDevice.LINUX
     // Raspberry Pi OS, Debian/Ubuntu and macOS have no bare `python` and block system-wide pip, so they
@@ -173,6 +173,15 @@ fun guideSteps(device: CollectorDevice?): List<GuideStep> {
             note = "Notifications go through the public ntfy.sh server under your random topic name — only someone " +
                 "who knows the name can read them. Their text includes readings such as \"PM2.5 41 µg/m³\".",
             anchor = "notifications",
+            optional = true,
+        ),
+        GuideStep(
+            StepId.HOME_LOCATION, "Home location",
+            "The Outside tab shows outdoor air and weather for this place — and when it's a good time to air the " +
+                "flat. Use this phone's location while you're at home, or search for your town.",
+            note = "Only approximate coordinates go to Open-Meteo and GIOŚ (weather and air quality), and only " +
+                "the town name you type goes to the search. You can change it later in Settings.",
+            anchor = "home-location",
             optional = true,
         ),
         GuideStep(

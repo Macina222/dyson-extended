@@ -228,6 +228,8 @@ w About jest w porządku”). Do zrobienia: adaptive icon (`res/drawable/ic_laun
 tło w kolorze motywu) + wersja monochromatyczna dla ikon tematycznych Androida 13+ (`<monochrome>`).
 
 ### Welcome Screen + tryb demo (przed onboardingiem)
+⏸ **Tryb demo odłożony przez użytkownika (3 grudnia 2026)** — Welcome Screen jest gotowy (patrz Droga do MVP, pkt 4);
+karta 5 w „What's inside” nadal mówi „demo coming soon”.
 Pierwsze uruchomienie zaczyna się od ekranu powitalnego: co robi aplikacja (kilka zdań + obrazki/ikony),
 a pod spodem dwa wybory:
 - **„Set up”** → onboarding (niżej),
@@ -269,7 +271,7 @@ współrzędne domu do Open-Meteo i GIOŚ (pogoda / jakość powietrza); Tailsca
 (ruch szyfrowany między nimi).
 Przed startem: przemyśleć, ile z tego ma być w aplikacji, a ile w README / instrukcji na GitHubie.
 
-### Lokalizacja w onboardingu (zapisane 3 grudnia 2026, na później)
+### Lokalizacja w onboardingu ✅ (3 grudnia 2026, projekt `docs/superpowers/specs/2026-12-03-home-location-step-design.md`: krok 8 z 9 + wyszukiwarka miejscowości Open-Meteo, też w Settings)
 Krok przewodnika (np. przed „Connect this app”, opcjonalny): lokalizacja domu dla zakładki Outside
 (zanieczyszczenie i pogoda na zewnątrz — najbliższa stacja GIOŚ + Open-Meteo). Przycisk „Use my current
 location” (jak w Settings → Home location) **z podpisem, że można też wpisać ręcznie** (pola szer./dł. geogr.

@@ -155,7 +155,7 @@ fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double 
 
 // --- network -----------------------------------------------------------------------------------
 
-private fun httpGet(url: String, gios: Boolean = false, timeoutMs: Int = 8_000): String {
+internal fun httpGet(url: String, gios: Boolean = false, timeoutMs: Int = 8_000): String {
     val c = URL(url).openConnection() as HttpURLConnection
     c.connectTimeout = timeoutMs
     c.readTimeout = timeoutMs

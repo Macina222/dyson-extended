@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Key
@@ -162,7 +163,7 @@ private fun Feature(icon: ImageVector, text: String) {
 // =================================================================================================
 
 /**
- * The 7-step collector setup guide. [step] is owned by the caller (so the back gesture can step back);
+ * The collector setup guide (9 steps). [step] is owned by the caller (so the back gesture can step back);
  * [onBack] = previous step or close; [onClose] = the ✕ button; [onFinished] = address saved.
  */
 @Composable
@@ -250,6 +251,7 @@ private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
         Text(s.body, style = MaterialTheme.typography.bodyLarge)
 
         if (s.id == StepId.DEVICE) DeviceChoice()
+        if (s.id == StepId.HOME_LOCATION) HomeLocationPicker()
         if (s.commands.isNotEmpty()) {
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -257,7 +259,7 @@ private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
                 }
             }
         }
-        s.note?.let { NoteBox(it, privacy = s.id == StepId.CONNECT_PURIFIER) }
+        s.note?.let { NoteBox(it, privacy = s.id == StepId.CONNECT_PURIFIER || s.id == StepId.HOME_LOCATION) }
         if (s.id == StepId.CONNECT_APP) ConnectApp(onFinished)
 
         TextButton(onClick = { uri.openUri(githubLink(s.anchor)) }) {
@@ -275,6 +277,7 @@ private fun stepIcon(id: StepId): ImageVector = when (id) {
     StepId.RESERVE_IP -> Icons.Rounded.Lan
     StepId.START -> Icons.Rounded.PlayCircle
     StepId.NOTIFY -> Icons.Rounded.Notifications
+    StepId.HOME_LOCATION -> Icons.Rounded.Home
     StepId.CONNECT_APP -> Icons.Rounded.Link
 }
 
@@ -377,7 +380,7 @@ private fun NoteBox(text: String, privacy: Boolean) {
     }
 }
 
-/** Step 7: address, test, finish. Finish is enabled after a successful test; "Finish without testing" saves anyway. */
+/** Last step: address, test, finish. Finish is enabled after a successful test; "Finish without testing" saves anyway. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ConnectApp(onFinished: () -> Unit) {

@@ -156,6 +156,13 @@ Notifications go through the public ntfy.sh server under your random topic name 
 name can read them. Their text includes readings such as "PM2.5 41 µg/m³". Limits and quiet hours can be changed
 from the desktop dashboard (Settings → Notifications) or in `~/notify_config.json`.
 
+## Home location
+
+*Optional, in the app.* The Outside tab shows outdoor air and weather (and the best time to air the flat) for your
+home. In the guide or in **Settings → Home location**, tap **Use my current location** while you're at home, or
+search for your town. Only approximate coordinates go to Open-Meteo and GIOŚ (the Polish air-quality network), and
+only the town name you type goes to the Open-Meteo search. Until you set it, Warsaw is used.
+
 ## Connect the app
 
 In the Tailscale app on your phone, tap the collector and copy its address (`100.x.y.z`, or a name ending in
