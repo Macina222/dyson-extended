@@ -281,6 +281,25 @@ W Settings → About przycisk **„What's inside”**, który otwiera te same 5 
 (`LearnMoreScreen.kt`). Stamtąd ostatnia karta nie powinna prowadzić do konfiguracji, jeśli collector już
 działa (np. „Done” zamiast „Set up”).
 
+### Przeprowadzka collectora na inne urządzenie, np. Raspberry Pi (zapisane 3 grudnia 2026)
+Plan użytkownika: przenieść collector ze starego Androida (Termux) na Raspberry Pi. Historia nie ginie, jeśli
+przed pierwszym `run.py` na Pi trafi tam stary `env.csv`.
+1. **Instrukcja przeprowadzki** (do `docs/collector-setup.md`, nowa sekcja `##`): zatrzymać stary collector
+   i jego autostart (dwa naraz wyrzucają się z MQTT) → kopia zapasowa `~/Dyson/env.csv` → skopiować `env.csv`
+   do `~/DysonData/` na Pi → opcjonalnie `~/notify_config.json`, `~/notify_state.json`, `~/dyson_events.json`
+   → `setup.py` + `run.py --install` → nowy adres w aplikacji → Syncthing: folder z Pi dopiero po skopiowaniu
+   pliku (inaczej krótki plik z Pi nadpisze pełną historię na komputerze).
+2. **Narzędzia na komputerze z moim telefonem wpisanym na sztywno** (aplikacja Android NIE jest dotknięta —
+   nie używa SSH, łączy się tylko przez HTTP z adresem z ustawień):
+   - `deploy.sh` — `xperia-collector`,
+   - `app.py` — `COLLECTOR_SSH = "xperia-collector"` („Push to collector”, wysyłanie notatek),
+   - `diagnose.py` — `PEER_HOST = "xperia-5-iii"`, port 8022, użytkownik `u0_a27`.
+   Na swoją przeprowadzkę wystarczy przestawić alias `xperia-collector` w `~/.ssh/config` na Pi. Dla innych
+   użytkowników dashboardu (poza MVP): nazwa collectora / port / użytkownik SSH w ustawieniach dashboardu
+   i parametrach `deploy.sh` zamiast w kodzie.
+3. **Drobiazg w aplikacji**: diagnostyka (`data/Diagnose.kt`) sprawdza port 8022 (sshd z Termuxa) — na Pi
+   pokaże „pominięte” z podpowiedzią o Termuxie. Komunikat zależny od urządzenia albo bez tego testu poza Termuxem.
+
 ### Pierwsza publikacja na GitHubie (z prowadzeniem krok po kroku)
 Kiedy aplikacja będzie gotowa: Claude prowadzi użytkownika przez pierwsze wydanie — podpisany APK
 (keystore, którego nie wolno zgubić ani wrzucić do repo), numer wersji, GitHub Release z plikiem APK
