@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import os
 import subprocess
 import threading
 import time
@@ -14,8 +15,12 @@ from zoneinfo import ZoneInfo
 PORT = 8000
 TZ = ZoneInfo("Europe/Warsaw")
 
+# Where to look for env.csv. $DYSON_DATA_DIR (set by run.py --data-dir) wins; ~/DysonData is the
+# default on a Raspberry Pi / laptop, ~/storage/shared/DysonData on a Termux phone (see logger.py).
 CANDIDATES = [
+    *([Path(os.environ["DYSON_DATA_DIR"]) / "env.csv"] if os.environ.get("DYSON_DATA_DIR") else []),
     Path(__file__).resolve().parent / "env.csv",
+    Path.home() / "DysonData" / "env.csv",
     Path.home() / "Dyson" / "env.csv",
     Path.home() / "storage" / "shared" / "DysonData" / "env.csv",
     Path.home() / "storage" / "shared" / "Dyson" / "env.csv",
@@ -53,6 +58,19 @@ _battery_cache: dict = {"at": 0.0, "data": None}
 _battery_lock = threading.Lock()
 
 
+def linux_battery() -> dict | None:
+    """Battery of a Linux laptop collector (/sys/class/power_supply/BAT*), None when there is none."""
+    for bat in sorted(Path("/sys/class/power_supply").glob("BAT*")):
+        try:
+            pct = int((bat / "capacity").read_text().strip())
+            status = (bat / "status").read_text().strip()   # Charging / Discharging / Full / Not charging
+        except (OSError, ValueError):
+            continue
+        return {"battery_pct": pct, "plugged": status != "Discharging", "plugged_raw": status.upper(),
+                "status": status.upper(), "health": None, "temperature_c": None}
+    return None
+
+
 def read_battery() -> dict:
     with _battery_lock:
         if _battery_cache["data"] is not None and time.monotonic() - _battery_cache["at"] < BATTERY_TTL_S:
@@ -70,7 +88,8 @@ def read_battery() -> dict:
                 "temperature_c": raw.get("temperature"),
             }
         except FileNotFoundError:
-            data = {"error": "termux-battery-status not found (pkg install termux-api)"}
+            # Not Termux: a Linux laptop reports its battery in sysfs; a Raspberry Pi / desktop has none.
+            data = linux_battery() or {"error": "no battery on this collector"}
         except subprocess.TimeoutExpired:
             data = {"error": "termux-battery-status timed out (is the Termux:API app installed?)"}
         except Exception as exc:
@@ -477,5 +496,9 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"Dyson API listening on http://0.0.0.0:{PORT} (reading {find_csv()})")
+    try:
+        source = str(find_csv())
+    except FileNotFoundError:   # fresh install: logger.py hasn't written its first reading yet
+        source = "no env.csv yet — waiting for logger.py"
+    print(f"Dyson API listening on http://0.0.0.0:{PORT} (reading {source})", flush=True)
     server.serve_forever()

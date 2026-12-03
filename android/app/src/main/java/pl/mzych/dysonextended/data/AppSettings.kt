@@ -17,7 +17,6 @@ import kotlin.math.exp
 enum class ThemeMode(val label: String) { SYSTEM("Device"), LIGHT("Light"), DARK("Dark") }
 
 object AppSettings {
-    const val DEFAULT_URL = "http://100.109.88.89:8000"
     const val DEFAULT_ROOM_M3 = 45.0
     const val DEFAULT_HOME_LAT = 52.1653
     const val DEFAULT_HOME_LON = 21.0903
@@ -33,7 +32,8 @@ object AppSettings {
     /** Range the Charts tab opens with: "H6", "H24", "D3" or "D7" (ChartRange names). */
     var defaultChartRange by mutableStateOf("H24")
         private set
-    var collectorUrl by mutableStateOf(DEFAULT_URL)
+    /** "" = not set up yet (new install). */
+    var collectorUrl by mutableStateOf("")
         private set
     /** The flat's location for the Tips tab (set once in Settings; default = the dashboard's OUTDOOR_LAT/LON). */
     var homeLat by mutableStateOf(DEFAULT_HOME_LAT)
@@ -68,7 +68,10 @@ object AppSettings {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         themeMode = ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM
         defaultChartRange = prefs.getString("chart_range", null) ?: "H24"
-        collectorUrl = prefs.getString("collector_url", null) ?: DEFAULT_URL
+        collectorUrl = initialCollectorUrl(
+            saved = prefs.getString("collector_url", null),
+            hasHistory = context.filesDir.listFiles { f -> f.name.startsWith("readings") }?.isNotEmpty() == true,
+        )
         homeLat = prefs.double("home_lat", DEFAULT_HOME_LAT)
         homeLon = prefs.double("home_lon", DEFAULT_HOME_LON)
         homeFromPhone = prefs.getBoolean("home_from_phone", false)
@@ -101,7 +104,7 @@ object AppSettings {
     fun resetHomeLocation() = updateHomeLocation(DEFAULT_HOME_LAT, DEFAULT_HOME_LON, fromPhone = false)
 
     fun updateCollectorUrl(url: String) {
-        collectorUrl = url.trim().trimEnd('/')
+        collectorUrl = normalizeCollectorUrl(url)
         prefs.edit().putString("collector_url", collectorUrl).apply()
     }
 

@@ -144,6 +144,12 @@ class NowModel(private val context: Context) {
     /** Fetch now, then every 30 s. Old values stay on screen until new ones arrive. */
     suspend fun refreshForever() {
         while (true) {
+            // No collector address yet (new install): nothing to fetch, check again shortly.
+            if (AppSettings.collectorUrl.isBlank()) {
+                refreshing = false
+                delay(2_000)
+                continue
+            }
             try {
                 val now = fetchNow()
                 // Charts are a bonus: if history fails, keep the previous history.

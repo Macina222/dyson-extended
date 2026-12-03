@@ -24,11 +24,15 @@ mkdir -p ~/Dyson && cp data/env.csv ~/Dyson/env.csv
 # Pipeline health check (Tailscale, collector API :8000, Termux SSH :8022, Syncthing CSV freshness, Streamlit :8501)
 python diagnose.py [--peer HOST] [--ssh-user u0_a27] [--json]
 
-# Deploy the collector: scp logger.py, api.py, notify.py, start.sh to the phone's ~/, then run ~/start.sh there
+# Deploy the collector: scp logger.py, api.py, notify.py, setup.py, start.sh to the phone's ~/, then run ~/start.sh there
 ./deploy.sh
 ```
 
-`deploy.sh` copies `logger.py`, `api.py`, `notify.py` and `start.sh` to the phone, then runs `~/start.sh` there (which restarts all three loops). On the phone, `~/.termux/boot/start-dyson.sh` runs `start.sh` at boot. The old `dyson.sh` boot script was disabled (renamed `.disabled`) because it started a second `logger.py`: two MQTT clients with the same ID keep kicking each other off the purifier.
+`collector/setup.py` is the one-time purifier setup (Dyson account login with an e-mailed code via `libdyson_rest`, pick the purifier, its IP, local MQTT check under its own client ID) and writes `~/.dyson_local.json`, which `logger.py` reads; `logger.py` exits with a hint when that file is missing. `--ip` changes only the IP, `--check` only tests. The Dyson password/token is never stored.
+
+Off the phone (Raspberry Pi, Linux/Windows/macOS computer) the collector runs via `collector/run.py`: a stdlib supervisor that keeps `logger.py`, `api.py` and `notify.py` going (restart delays 10/10/30 s, logs in `<data dir>/logs`), and `--install` / `--uninstall` set up autostart (systemd user unit, Windows Task Scheduler, launchd; `--dry-run` prints the steps). The data folder is `$DYSON_DATA_DIR` (set by `run.py --data-dir`, default `~/DysonData`); `logger.py` falls back to `~/storage/shared/DysonData` when `~/storage/shared` exists (Termux), and `api.py`'s `CANDIDATES` list both. On non-Termux devices `read_battery` reads a Linux laptop battery from sysfs or reports "no battery on this collector".
+
+`deploy.sh` copies `logger.py`, `api.py`, `notify.py`, `setup.py` and `start.sh` to the phone, then runs `~/start.sh` there (which restarts all three loops). On the phone, `~/.termux/boot/start-dyson.sh` runs `start.sh` at boot. The old `dyson.sh` boot script was disabled (renamed `.disabled`) because it started a second `logger.py`: two MQTT clients with the same ID keep kicking each other off the purifier.
 
 Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefing feature. The key can also be entered in the UI.
 

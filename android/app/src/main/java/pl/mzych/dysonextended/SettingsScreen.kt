@@ -97,7 +97,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import kotlinx.coroutines.delay
 import pl.mzych.dysonextended.data.AppSettings
+import pl.mzych.dysonextended.data.normalizeCollectorUrl
 import pl.mzych.dysonextended.data.HistoryStore
 import pl.mzych.dysonextended.data.ThemeMode
 import pl.mzych.dysonextended.data.testCollector
@@ -140,6 +144,10 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () 
             )
             // Each page keeps its own scroll position.
             val settingsScroll = rememberScrollState()
+            // Advanced is folded by default; "Go to setup" unfolds it and scrolls to the collector address.
+            var advancedOpen by rememberSaveable { mutableStateOf(false) }
+            val collectorCard = remember { BringIntoViewRequester() }
+            val scope = rememberCoroutineScope()
             val aboutScroll = rememberScrollState()
             Column(
                 modifier = Modifier
@@ -156,6 +164,15 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () 
                     Spacer(Modifier.height(16.dp))
                     return@Column
                 }
+                if (AppSettings.collectorUrl.isBlank()) {
+                    SetupNeededBanner(onGoToSetup = {
+                        advancedOpen = true
+                        scope.launch {
+                            delay(400)   // let Advanced unfold first
+                            collectorCard.bringIntoView()
+                        }
+                    })
+                }
                 GeneralSection(onEditQuickTiles)
                 RoomSection()
                 ComfortSection()
@@ -168,7 +185,7 @@ fun SettingsScreen(nowModel: NowModel, onBack: () -> Unit, onEditQuickTiles: () 
                     Text("Reset to defaults", modifier = Modifier.padding(start = 8.dp))
                 }
                 HomeLocationSection()
-                AdvancedSection(nowModel)
+                AdvancedSection(nowModel, advancedOpen, { advancedOpen = it }, collectorCard)
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -192,6 +209,31 @@ private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = n
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             content()
+        }
+    }
+}
+
+// --- Setup needed ------------------------------------------------------------------------------
+
+/** Top of Settings while no collector address is saved: what's missing + a jump to it. */
+@Composable
+private fun SetupNeededBanner(onGoToSetup: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Router, contentDescription = null, modifier = Modifier.size(22.dp))
+                Text("Collector not set up", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp))
+            }
+            Text("Enter your collector's address to see your purifier's data.", style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onGoToSetup) { Text("Go to setup") }
         }
     }
 }
@@ -395,8 +437,12 @@ private fun CreditsSection() {
 // --- Advanced (collapsed by default) -----------------------------------------------------------
 
 @Composable
-private fun AdvancedSection(nowModel: NowModel) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+private fun AdvancedSection(
+    nowModel: NowModel,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    collectorCard: BringIntoViewRequester,
+) {
     val motion = MaterialTheme.motionScheme
     val arrowTurn by animateFloatAsState(if (expanded) 180f else 0f, motion.defaultSpatialSpec(), label = "arrow")
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -405,7 +451,7 @@ private fun AdvancedSection(nowModel: NowModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(50))
-                .clickable { expanded = !expanded }
+                .clickable { onExpandedChange(!expanded) }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Icon(Icons.Rounded.Build, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -420,7 +466,7 @@ private fun AdvancedSection(nowModel: NowModel) {
             exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CollectorSection(nowModel)
+                Box(Modifier.bringIntoViewRequester(collectorCard)) { CollectorSection(nowModel) }
                 DiagnoseSection()
             }
         }
@@ -492,11 +538,13 @@ private fun CollectorSection(nowModel: NowModel) {
 
     androidx.compose.runtime.LaunchedEffect(Unit) { historyCount = HistoryStore.readings(context).size }
 
-    SettingsCard(Icons.Rounded.Router, "Collector", "The phone that logs the purifier, reached over Tailscale.") {
+    SettingsCard(Icons.Rounded.Router, "Collector", "The always-on device that logs the purifier (phone, Raspberry Pi or computer).") {
         OutlinedTextField(
             value = url,
             onValueChange = { url = it; testResult = null },
             label = { Text("Address") },
+            placeholder = { Text("100.x.y.z") },
+            supportingText = { Text("Tailscale IP or name (…ts.net), or a home-network address. http:// and the collector's port 8000 are added for you.") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth(),
@@ -507,7 +555,7 @@ private fun CollectorSection(nowModel: NowModel) {
                 onClick = {
                     scope.launch {
                         testing = true
-                        testResult = runCatching { testCollector(url) }.fold(
+                        testResult = runCatching { testCollector(normalizeCollectorUrl(url)) }.fold(
                             onSuccess = { true to "Connected · last reading ${it.ageSeconds} s ago" },
                             onFailure = { false to (it.message ?: it.javaClass.simpleName) },
                         )
@@ -516,9 +564,10 @@ private fun CollectorSection(nowModel: NowModel) {
                 },
             ) { Text("Test connection") }
             Button(
-                enabled = url.trim().trimEnd('/') != AppSettings.collectorUrl,
+                enabled = normalizeCollectorUrl(url) != AppSettings.collectorUrl,
                 onClick = {
                     AppSettings.updateCollectorUrl(url)
+                    url = AppSettings.collectorUrl   // show it as saved (with http://)
                     nowModel.retry()   // fetch from the new address right away
                 },
             ) { Text("Save") }

@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""One-time collector setup: log in to your Dyson account, pick the purifier, save its local
+MQTT credentials to ~/.dyson_local.json and check that the purifier answers on the local network.
+
+The Dyson account (e-mail, password, the code Dyson e-mails you) is used only here and is never
+saved: afterwards logger.py talks to the purifier locally with the saved credentials.
+
+    python setup.py          full setup (first time, or a new purifier)
+    python setup.py --ip     only change the purifier's IP address (e.g. after a router change)
+    python setup.py --check  only test the saved settings against the purifier
+
+Then start the collector: ./start.sh on a Termux phone, python run.py elsewhere.
+
+Needs: pip install libdyson-rest paho-mqtt
+"""
+import argparse
+import getpass
+import ipaddress
+import json
+import os
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+
+HOME = os.path.expanduser("~")
+CFG = os.path.join(HOME, ".dyson_local.json")   # same file logger.py reads
+MQTT_PORT = 1883
+CHECK_TIMEOUT_S = 15
+# Not the logger's client: two MQTT clients with one ID keep kicking each other off the purifier.
+CHECK_CLIENT_ID = "dyson-extended-setup"
+
+
+def ask(prompt, default=None, validate=None):
+    """Asks until [validate] (returns an error text or None) accepts the answer."""
+    while True:
+        suffix = f" [{default}]" if default else ""
+        answer = input(f"{prompt}{suffix}: ").strip() or (default or "")
+        error = validate(answer) if validate else (None if answer else "Please type an answer.")
+        if not error:
+            return answer
+        print(f"  {error}")
+
+
+def valid_country(v):
+    return None if len(v) == 2 and v.isalpha() else "Two letters, e.g. PL, DE, GB, US."
+
+
+def valid_ip(v):
+    try:
+        ipaddress.ip_address(v)
+        return None
+    except ValueError:
+        return "That is not an IP address (example: 192.168.1.50)."
+
+
+def local_password(raw):
+    """The decrypted local credentials may be JSON; the broker password is one of its fields."""
+    if raw.strip().startswith("{"):
+        j = json.loads(raw)
+        return j.get("apPasswordHash") or j.get("password") or raw
+    return raw
+
+
+def save(cfg):
+    tmp = CFG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(cfg, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CFG)
+
+
+def load():
+    try:
+        with open(CFG) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def login_and_pick():
+    """Dyson cloud login (e-mail code) → the chosen purifier's serial, topic root and local password."""
+    try:
+        from libdyson_rest import DysonClient
+        from libdyson_rest.exceptions import DysonAPIError, DysonAuthError
+    except ImportError:
+        sys.exit("libdyson-rest is missing. Install it first:  pip install libdyson-rest paho-mqtt")
+
+    country = ask("Country of your Dyson account (2 letters, e.g. PL, DE, GB)", validate=valid_country).upper()
+    email = ask("Dyson account e-mail")
+    password = getpass.getpass("Password (not shown while typing): ")
+    client = DysonClient(email=email, password=password, country=country, culture="en-GB")
+    try:
+        try:
+            client.authenticate()   # asks Dyson to e-mail a one-time code
+            print("→ Dyson sent a code to your e-mail.")
+            for attempt in range(3):
+                code = ask("Code from the e-mail")
+                try:
+                    client.complete_authentication(code)
+                    break
+                except DysonAuthError:
+                    if attempt == 2:
+                        raise
+                    print("  That code didn't work — check it and try again.")
+        except DysonAuthError as e:
+            sys.exit(f"Login failed: {e}. Check the e-mail, password and country, then run setup.py again.")
+        except DysonAPIError as e:
+            sys.exit(f"Couldn't reach Dyson's servers: {e}")
+
+        purifiers = [d for d in client.get_devices() if d.category.value == "ec"]
+        if not purifiers:
+            sys.exit("No purifier found on this Dyson account.")
+        print("Purifiers on this account:")
+        for i, d in enumerate(purifiers, 1):
+            print(f"  {i}) {d.name} · {d.model or d.type} · serial {d.serial_number}")
+        choice = ask("Choose", default="1",
+                     validate=lambda v: None if v.isdigit() and 1 <= int(v) <= len(purifiers)
+                     else f"A number from 1 to {len(purifiers)}.")
+        dev = purifiers[int(choice) - 1]
+        mqtt_cfg = dev.connected_configuration.mqtt if dev.connected_configuration else None
+        if mqtt_cfg is None:
+            sys.exit("This purifier has no local connection details (is it set up in the MyDyson app?).")
+        try:
+            raw = client.decrypt_local_credentials(mqtt_cfg.local_broker_credentials, dev.serial_number)
+        except TypeError:   # older libdyson-rest takes only the credentials
+            raw = client.decrypt_local_credentials(mqtt_cfg.local_broker_credentials)
+        return {"serial": dev.serial_number, "root": mqtt_cfg.mqtt_root_topic_level, "pw": local_password(raw)}
+    finally:
+        client.close()
+
+
+def check(cfg):
+    """Connects to the purifier with the saved credentials and waits for one status message."""
+    try:
+        import paho.mqtt.client as mqtt
+    except ImportError:
+        sys.exit("paho-mqtt is missing. Install it first:  pip install paho-mqtt")
+    got = threading.Event()
+    result = {"rc": None}
+    topic = f"{cfg['root']}/{cfg['serial']}"
+
+    def on_connect(cl, ud, flags, rc, props=None):
+        result["rc"] = rc
+        if rc == 0:
+            cl.subscribe(f"{topic}/status/current")
+            cl.publish(f"{topic}/command", json.dumps({
+                "msg": "REQUEST-CURRENT-STATE",
+                "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }))
+
+    def on_message(cl, ud, msg):
+        got.set()
+
+    cl = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=CHECK_CLIENT_ID, protocol=mqtt.MQTTv311)
+    cl.username_pw_set(cfg["serial"], cfg["pw"])
+    cl.on_connect = on_connect
+    cl.on_message = on_message
+    print(f"→ Testing local connection to {cfg['host']}…")
+    try:
+        cl.connect(cfg["host"], MQTT_PORT, keepalive=30)
+    except OSError as e:
+        print(f"  Can't reach {cfg['host']}:{MQTT_PORT} ({e}).")
+        print("  Is the purifier on, on the same network, and is this its IP? (python setup.py --ip)")
+        return False
+    cl.loop_start()
+    ok = got.wait(CHECK_TIMEOUT_S)
+    cl.loop_stop()
+    cl.disconnect()
+    if ok:
+        print("  OK — the purifier answers.")
+    elif result["rc"] not in (None, 0):
+        print(f"  The purifier refused the login ({result['rc']}). Run python setup.py again.")
+    else:
+        print("  No answer from the purifier. Check the IP address (python setup.py --ip).")
+    return ok
+
+
+def main():
+    p = argparse.ArgumentParser(description="Dyson Extended collector setup")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--ip", action="store_true", help="only change the purifier's IP address")
+    g.add_argument("--check", action="store_true", help="only test the saved settings")
+    args = p.parse_args()
+
+    print("Dyson Extended — collector setup\n")
+    saved = load()
+    if args.check or args.ip:
+        if not saved:
+            sys.exit(f"No saved settings ({CFG}). Run  python setup.py  first.")
+        if args.ip:
+            saved["host"] = ask("Purifier's IP address", default=saved.get("host"), validate=valid_ip)
+            save(saved)
+            print(f"Saved {CFG}.")
+        sys.exit(0 if check(saved) else 1)
+
+    if saved and ask(f"Settings already exist for purifier {saved.get('serial')}. Replace them? (y/n)",
+                     default="n").lower() != "y":
+        sys.exit("Nothing changed. To change only the IP address:  python setup.py --ip")
+
+    cfg = login_and_pick()
+    print("Tip: reserve this address for the purifier in your router, so it never changes.")
+    cfg = {"host": ask("Purifier's IP address", validate=valid_ip), **cfg}
+    save(cfg)
+    print(f"Saved {CFG}.")
+    ok = check(cfg)
+    start = ("./start.sh" if "com.termux" in os.environ.get("PREFIX", "")
+             else "python run.py   (or  python run.py --install  to start it automatically)")
+    print(f"\nDone. Start (or restart) the collector:  {start}" if ok else
+          "\nSettings are saved, but the purifier didn't answer yet — fix the address and run  python setup.py --check")
+    time.sleep(0.1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nCancelled.")

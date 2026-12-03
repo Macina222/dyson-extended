@@ -91,14 +91,28 @@ Set `OPENROUTER_API_KEY` in your environment (or enter it in the dashboard's **M
 export OPENROUTER_API_KEY="sk-or-v1-..."
 ```
 
-### 3. Collector Node (Termux / Linux)
+### 3. Collector Node (Android phone, Raspberry Pi, Linux / Windows / macOS computer)
 
-On the always-on collector node connected to your Dyson PH2's local network:
+Any always-on device on the same network as your Dyson PH2:
 
 ```bash
-pip install paho-mqtt
-./collector/start.sh
+pip install libdyson-rest paho-mqtt
+python collector/setup.py      # once: Dyson account login (code by e-mail), pick the purifier, its IP
 ```
+
+Then start it:
+
+- **Raspberry Pi / Linux / Windows / macOS:** `python collector/run.py` runs the logger, the API (port 8000) and
+  notifications and restarts them if they stop. `python collector/run.py --install` starts it automatically
+  (systemd user service on Linux — add `sudo loginctl enable-linger $USER` to start before login;
+  Task Scheduler at logon on Windows; launchd on macOS). Data goes to `~/DysonData` (`--data-dir` to change).
+  Windows and macOS autostart are untested so far.
+- **Android phone (Termux):** `./collector/start.sh`, with Termux:Boot for autostart. Data goes to the shared
+  `DysonData` folder.
+
+`setup.py` saves only the purifier's local credentials (`~/.dyson_local.json`); your Dyson password is not stored.
+Reserve the purifier's IP address in your router. If it changes anyway: `python collector/setup.py --ip`;
+to test the saved settings: `python collector/setup.py --check`.
 
 ### 4. Pipeline Diagnostics
 

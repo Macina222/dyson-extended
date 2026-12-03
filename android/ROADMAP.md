@@ -175,13 +175,23 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
 **MVP** = ktoś obcy pobiera APK z GitHuba, stawia collector i widzi dane ze swojego oczyszczacza.
 
 ### Musi być — w tej kolejności
-1. **Adres collectora dowolnej osoby** (mała poprawka): `res/xml/network_security_config.xml` dopuszcza
+1. ✅ **Adres collectora dowolnej osoby** (3 grudnia 2026): http dozwolone do dowolnego adresu (decyzja
+   użytkownika: wariant A — IP Tailscale, `…ts.net` albo adres domowy; reszta aplikacji i tak https), domyślnie
+   pusty adres → ekran „Collector not set up” zamiast Now/State/Charts/Reports (Outside działa), stare instalacje
+   z historią zachowują `http://100.109.88.89:8000`, pole adresu samo dopisuje `http://` (`data/CollectorUrl.kt`).
+   Pierwotny opis: `res/xml/network_security_config.xml` dopuszcza
    http tylko dla `100.109.88.89` i `*.ts.net` → dopuścić cały zakres Tailscale (100.64.0.0/10) albo wymagać
    nazwy MagicDNS; `AppSettings.DEFAULT_URL` = mój adres → domyślnie pusty (ustawiany w onboardingu).
-2. **Dane logowania do oczyszczacza**: dziś `collector/logger.py` przy pierwszym starcie wymaga ręcznie zdobytego
+2. ✅ **Dane logowania do oczyszczacza** (3 grudnia 2026, wariant A — w terminalu na collectorze):
+   `collector/setup.py` (kraj, e-mail, hasło, kod z maila, wybór oczyszczacza, IP, test połączenia pod
+   własnym identyfikatorem; `--ip`, `--check`); `logger.py` bez pliku `~/.dyson_local.json` kończy z podpowiedzią;
+   `deploy.sh` kopiuje też `setup.py`. Hasło i token nie są zapisywane. Pierwotny opis: dziś `collector/logger.py` przy pierwszym starcie wymaga ręcznie zdobytego
    tokenu konta Dyson (`~/.dyson_token`) i ma `country="PL"` na sztywno → kreator: logowanie e-mailem + kod
    z Dysona, wybór kraju, IP oczyszczacza; zapis do `~/.dyson_local.json` jak dziś.
-3. **Collector nie tylko na Termuxie** (Raspberry Pi, laptop): ścieżka danych `~/storage/shared/DysonData`,
+3. ✅ **Collector nie tylko na Termuxie** (3 grudnia 2026, wariant A — wszędzie jednym sposobem): `collector/run.py`
+   pilnuje loggera, API i powiadomień; `--install` = autostart (systemd / Harmonogram zadań / launchd; Windows
+   i macOS niesprawdzone); dane w `~/DysonData` (`--data-dir`), telefon z Termuxem bez zmian; bateria laptopa
+   z Linuksa, inaczej „no battery”; `api.py` startuje także bez `env.csv`. Pierwotny opis: ścieżka danych `~/storage/shared/DysonData`,
    `termux-wake-lock`, bateria przez `termux-battery-status` — uogólnić (ścieżka z ustawień, bateria tylko
    na telefonie, autostart systemd / Task Scheduler / launchd). Szczegóły w „Onboarding” niżej.
 4. **Welcome Screen + onboarding** (opis niżej): wybór urządzenia, wymagania, konfiguracja collectora,
@@ -240,6 +250,14 @@ Ekran(y) pierwszego uruchomienia, krok po kroku, dla kogoś, kto ma tylko oczysz
    (np. bateria tylko na telefonie, ścieżka danych z ustawień).
 4. **Rezerwacja adresu IP oczyszczacza** w routerze (DHCP reservation), żeby collector zawsze go znalazł.
 5. Na końcu: adres collectora w aplikacji (dziś Settings → Advanced) + test połączenia.
+**Prywatność (decyzja użytkownika: „privacy first”)** — przy kroku logowania do Dysona wyraźny komunikat, zgodny
+z prawdą (hasło i kod idą raz do serwerów Dysona, więc NIE pisać „nigdy nie opuszczają urządzenia”):
+> **Your data stays home.** Your Dyson password is sent only to Dyson, once, to fetch your purifier's local key —
+> it is never saved. After that the collector talks to the purifier only on your home network. There is no
+> Dyson Extended server: readings go from your collector straight to your phone.
+Do tego w Settings → About sekcja „Privacy”: brak własnego serwera i analityki; Outside wysyła przybliżone
+współrzędne domu do Open-Meteo i GIOŚ (pogoda / jakość powietrza); Tailscale tylko łączy urządzenia
+(ruch szyfrowany między nimi).
 Przed startem: przemyśleć, ile z tego ma być w aplikacji, a ile w README / instrukcji na GitHubie.
 
 ### Pierwsza publikacja na GitHubie (z prowadzeniem krok po kroku)

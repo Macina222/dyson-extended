@@ -1,10 +1,16 @@
-import csv, json, os, signal, time
+import csv, json, os, signal, sys, time
 from datetime import datetime, timezone
 import paho.mqtt.client as mqtt
 
 HOME = os.path.expanduser("~")
 CFG = os.path.join(HOME, ".dyson_local.json")
-OUT_DIR = os.path.join(HOME, "storage/shared/DysonData")
+# Where env.csv goes: $DYSON_DATA_DIR if set (run.py --data-dir), else the Android shared folder on a
+# Termux phone (Syncthing copies it to the PC), else ~/DysonData (Raspberry Pi, laptop). Keep in sync
+# with data_dir() in api.py.
+LEGACY_TERMUX_DIR = os.path.join(HOME, "storage/shared/DysonData")
+OUT_DIR = (os.environ.get("DYSON_DATA_DIR")
+           or (LEGACY_TERMUX_DIR if os.path.isdir(os.path.join(HOME, "storage/shared")) else None)
+           or os.path.join(HOME, "DysonData"))
 OUT = os.path.join(OUT_DIR, "env.csv")
 INTERVAL = 60  # seconds between readings
 
@@ -12,28 +18,10 @@ def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def load_cfg():
-    if os.path.exists(CFG):
-        return json.load(open(CFG))
-    from libdyson_rest import DysonClient
-    host = input("Purifier IP address: ").strip()
-    c = DysonClient(country="PL", culture="en-GB")
-    c.set_auth_token(open(os.path.join(HOME, ".dyson_token")).read().strip())
-    dev = next(d for d in c.get_devices() if d.category.value == "ec")
-    m = dev.connected_configuration.mqtt
-    try:
-        pw = c.decrypt_local_credentials(m.local_broker_credentials, dev.serial_number)
-    except TypeError:
-        pw = c.decrypt_local_credentials(m.local_broker_credentials)
-    c.close()
-    if pw.strip().startswith("{"):
-        j = json.loads(pw)
-        pw = j.get("apPasswordHash") or j.get("password") or pw
-    cfg = {"host": host, "serial": dev.serial_number,
-           "root": m.mqtt_root_topic_level, "pw": pw}
-    with open(CFG, "w") as f:
-        json.dump(cfg, f)
-    os.chmod(CFG, 0o600)
-    return cfg
+    # Written by setup.py (Dyson account login → the purifier's local MQTT credentials).
+    if not os.path.exists(CFG):
+        sys.exit(f"No purifier settings ({CFG}). Run  python setup.py  first.")
+    return json.load(open(CFG))
 
 cfg = load_cfg()
 serial, root = cfg["serial"], cfg["root"]

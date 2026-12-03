@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The collector serves plain http:// on port 8000. Allow that ONLY for the collector's
-     Tailscale address and Tailscale MagicDNS names (*.ts.net) — the Tailscale tunnel itself is
-     encrypted; everything else stays https-only. A new Tailscale IP must be added here too. -->
+<!-- The collector serves plain http:// on port 8000, at an address each user types in Settings:
+     a Tailscale IP (100.x.y.z), a MagicDNS name (*.ts.net) or a home-network address (192.168.x.y).
+     Android can't list an IP range here, so cleartext is allowed in general. Every other request the
+     app makes (Open-Meteo, GIOŚ, GitHub) uses https:// in code. -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">100.109.88.89</domain>
-        <domain includeSubdomains="true">ts.net</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

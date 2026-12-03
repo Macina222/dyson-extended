@@ -216,6 +216,11 @@ private fun MainTabs(
                 key = { AppTab.entries[it].name },
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
+                // Without a collector address only Outside (public weather / air data) can show anything.
+                if (AppSettings.collectorUrl.isBlank() && AppTab.entries[page] != AppTab.OUTSIDE) {
+                    CollectorNotSetUp(onOpenSettings = onOpenSettings)
+                    return@HorizontalPager
+                }
                 when (AppTab.entries[page]) {
                     AppTab.NOW -> NowScreen(
                         model = nowModel,
