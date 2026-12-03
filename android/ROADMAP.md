@@ -276,6 +276,11 @@ location” (jak w Settings → Home location) **z podpisem, że można też wpi
 albo wybór na mapie — do decyzji). Uczciwa uwaga o prywatności: przybliżone współrzędne idą do Open-Meteo i GIOŚ.
 Dziś domyślnie Warszawa; poza Polską brak GIOŚ (patrz „Warto” w Drodze do MVP).
 
+### „What's inside” w About (zapisane 3 grudnia 2026, na później)
+W Settings → About przycisk **„What's inside”**, który otwiera te same 5 kart co na Welcome Screen
+(`LearnMoreScreen.kt`). Stamtąd ostatnia karta nie powinna prowadzić do konfiguracji, jeśli collector już
+działa (np. „Done” zamiast „Set up”).
+
 ### Pierwsza publikacja na GitHubie (z prowadzeniem krok po kroku)
 Kiedy aplikacja będzie gotowa: Claude prowadzi użytkownika przez pierwsze wydanie — podpisany APK
 (keystore, którego nie wolno zgubić ani wrzucić do repo), numer wersji, GitHub Release z plikiem APK
