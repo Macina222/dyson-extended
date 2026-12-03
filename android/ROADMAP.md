@@ -170,10 +170,40 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
    szara „Past · czas”, a „No new data”, gdy collector milczy > 10 min (nie wiadomo, czy skok trwa).
 2. ⏸ **4b: Dodawanie notatek z telefonu** (odłożone przez użytkownika) („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
 
+## Droga do MVP (zapisane 3 grudnia 2026)
+
+**MVP** = ktoś obcy pobiera APK z GitHuba, stawia collector i widzi dane ze swojego oczyszczacza.
+
+### Musi być — w tej kolejności
+1. **Adres collectora dowolnej osoby** (mała poprawka): `res/xml/network_security_config.xml` dopuszcza
+   http tylko dla `100.109.88.89` i `*.ts.net` → dopuścić cały zakres Tailscale (100.64.0.0/10) albo wymagać
+   nazwy MagicDNS; `AppSettings.DEFAULT_URL` = mój adres → domyślnie pusty (ustawiany w onboardingu).
+2. **Dane logowania do oczyszczacza**: dziś `collector/logger.py` przy pierwszym starcie wymaga ręcznie zdobytego
+   tokenu konta Dyson (`~/.dyson_token`) i ma `country="PL"` na sztywno → kreator: logowanie e-mailem + kod
+   z Dysona, wybór kraju, IP oczyszczacza; zapis do `~/.dyson_local.json` jak dziś.
+3. **Collector nie tylko na Termuxie** (Raspberry Pi, laptop): ścieżka danych `~/storage/shared/DysonData`,
+   `termux-wake-lock`, bateria przez `termux-battery-status` — uogólnić (ścieżka z ustawień, bateria tylko
+   na telefonie, autostart systemd / Task Scheduler / launchd). Szczegóły w „Onboarding” niżej.
+4. **Welcome Screen + onboarding** (opis niżej): wybór urządzenia, wymagania, konfiguracja collectora,
+   rezerwacja IP oczyszczacza, test połączenia.
+5. **Pierwsze wydanie** (opis niżej): podpisany APK, numer wersji (dziś `versionName 1.0` / `versionCode 1`),
+   GitHub Release, README z instrukcją instalacji — z prowadzeniem klik po kliku.
+
+### Warto, ale MVP przetrwa bez tego
+- Tryb demo (opis przy Welcome Screen) — ułatwia decyzję „czy warto to stawiać”.
+- Zakładka Outside poza Polską: GIOŚ działa tylko w Polsce → za granicą jakość powietrza z samego Open-Meteo;
+  na start wystarczy uczciwy komunikat.
+- `minSdk 34` (tylko Android 14+) — obniżenie poszerzy grono, ale wymaga testów.
+- Polska wersja językowa (Etap 6), widżet (Etap 5), drobiazgi z recenzji 4a.
+
+### Świadomie poza MVP
+Dashboard na komputerze (zostaje jako dodatek), notatki z telefonu (4b), AI Briefing.
+
 ## Przyszłe zadania (zapisane 3 grudnia 2026)
 
-### Ikona aplikacji
-Dziś aplikacja ma domyślną ikonę Android Studio. Nowa ikona = ta sama co w Settings → About:
+### Ikona aplikacji ✅ (3 grudnia 2026)
+Zrobione: `res/drawable/ic_launcher_foreground.xml` (wektor Air, #2C4374, ×2,2 w strefie bezpiecznej),
+`ic_launcher_background.xml` (#DCE2FF); ten sam wektor jako `<monochrome>`. Pierwotny plan — ikona ta sama co w Settings → About:
 ikona wiatru `Icons.Rounded.Air` w kółku w kolorze `primaryContainer` (zgodnie z decyzją użytkownika „ikona ta co
 w About jest w porządku”). Do zrobienia: adaptive icon (`res/drawable/ic_launcher_foreground.xml` z wektorem Air,
 tło w kolorze motywu) + wersja monochromatyczna dla ikon tematycznych Androida 13+ (`<monochrome>`).
