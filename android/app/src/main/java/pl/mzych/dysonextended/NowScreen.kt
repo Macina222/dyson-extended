@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -211,13 +212,14 @@ fun NowScreen(
     tiles: TileInputs,
     onEditTiles: () -> Unit,
     onOpenTile: (TileTarget) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val data = model.data
     val error = model.error
     when {
         // Nothing ever loaded and the collector is unreachable → full error page.
-        data == null && error != null -> ErrorMessage(message = error, onRetry = model::retry, modifier = modifier)
+        data == null && error != null -> ErrorMessage(message = error, onRetry = model::retry, onOpenSettings = onOpenSettings, modifier = modifier)
         // Otherwise the layout: skeleton while data == null, cached values after that.
         else -> RefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = modifier) {
             NowContent(
@@ -612,7 +614,7 @@ internal fun pollutantIcon(key: String): ImageVector = when (key) {
 }
 
 @Composable
-internal fun ErrorMessage(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ErrorMessage(message: String, onRetry: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -626,7 +628,10 @@ internal fun ErrorMessage(message: String, onRetry: () -> Unit, modifier: Modifi
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
         )
-        Button(onClick = onRetry) { Text("Try again") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onRetry) { Text("Try again") }
+            OutlinedButton(onClick = onOpenSettings) { Text("Check settings") }
+        }
     }
 }
 

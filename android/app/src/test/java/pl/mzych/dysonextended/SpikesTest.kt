@@ -94,7 +94,7 @@ class SpikesTest {
     @Test fun noteAfterPeakIgnored() {
         val c = assignCause(event(), listOf(act(ActivityKind.COOKING, 900, 1600)), listOf(UserNote(1500 + 300, "cooking")))
         assertEquals(CauseKind.COOKING, c.kind)
-        assertEquals("Probably cooking", c.text)
+        assertEquals("Likely cooking", c.text)
     }
 
     @Test fun refillNoteIgnored() =
@@ -115,7 +115,7 @@ class SpikesTest {
         assertEquals(CauseKind.UNKNOWN, assignCause(event(), acts, emptyList()).kind)
         val c = assignCause(event(withVoc = true), acts, emptyList())
         assertEquals(CauseKind.CHEMICAL, c.kind)
-        assertEquals("Probably spray / cosmetics / chemicals", c.text)
+        assertEquals("Likely spray / cosmetics / chemicals", c.text)
     }
 
     @Test fun noNotesFallsBack() =

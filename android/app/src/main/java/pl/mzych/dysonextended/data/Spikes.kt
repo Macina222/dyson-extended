@@ -58,11 +58,11 @@ data class SpikeCause(val kind: CauseKind, val noteType: String? = null) {
     val text: String
         get() = when (kind) {
             CauseKind.NOTE -> "You noted: ${NOTE_LABELS[noteType] ?: "Other"}"
-            CauseKind.COOKING -> "Probably cooking"
-            CauseKind.CLEANING -> "Probably cleaning / dust"
-            CauseKind.WINDOW -> "Window opened — outdoor air"
-            CauseKind.CHEMICAL -> "Probably spray / cosmetics / chemicals"
-            CauseKind.UNKNOWN -> "Unknown cause"
+            CauseKind.COOKING -> "Likely cooking"
+            CauseKind.CLEANING -> "Likely cleaning / dust"
+            CauseKind.WINDOW -> "Likely an open window"
+            CauseKind.CHEMICAL -> "Likely spray / cosmetics / chemicals"
+            CauseKind.UNKNOWN -> "Cause unknown"
         }
 }
 

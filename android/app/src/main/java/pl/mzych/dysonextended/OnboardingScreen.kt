@@ -205,7 +205,10 @@ fun GuideScreen(
                 StepContent(steps[i], onFinished = onFinished)
             }
             if (s.optional) {
-                TextButton(onClick = { onStep(step + 1) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                TextButton(onClick = {
+                    AppSettings.setStepPending(s.id.name, true)   // reminded at the top of Settings
+                    onStep(step + 1)
+                }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text("Skip — maybe later")
                 }
             }
@@ -216,7 +219,10 @@ fun GuideScreen(
                 ) {
                     OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f).height(48.dp)) { Text("Back") }
                     Button(
-                        onClick = { onStep(step + 1) },
+                        onClick = {
+                            if (s.optional) AppSettings.setStepPending(s.id.name, false)
+                            onStep(step + 1)
+                        },
                         enabled = s.id != StepId.DEVICE || device != null,
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) { Text(if (s.commands.isEmpty() || s.id == StepId.DEVICE) "Next" else "Done, next") }

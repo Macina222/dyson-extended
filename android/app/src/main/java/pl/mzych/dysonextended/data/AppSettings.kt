@@ -62,6 +62,12 @@ object AppSettings {
     /** Collector device chosen in the setup guide; null = not chosen yet. */
     var onboardingDevice by mutableStateOf<CollectorDevice?>(null)
         private set
+    /** Optional guide steps that were skipped: shown as reminders at the top of Settings until done or dismissed. */
+    var pendingSteps by mutableStateOf<Set<String>>(emptySet())
+        private set
+    /** "Don't show again" ticked on the beta notice. */
+    var betaNoticeHidden by mutableStateOf(false)
+        private set
     /** Quick Tiles on Now, in order (max 3); empty by default. */
     var quickTiles by mutableStateOf<List<QuickTile>>(emptyList())
         private set
@@ -93,6 +99,8 @@ object AppSettings {
         // Installs from before the Welcome Screen (they already have an address) never get it later.
         onboardingSeen = prefs.getBoolean("onboarding_seen", false) || collectorUrl.isNotBlank()
         onboardingDevice = CollectorDevice.entries.firstOrNull { it.name == prefs.getString("onboarding_device", null) }
+        pendingSteps = prefs.getStringSet("pending_steps", null)?.toSet() ?: emptySet()
+        betaNoticeHidden = prefs.getBoolean("beta_notice_hidden", false)
         quickTiles = parseQuickTiles(prefs.getString("quick_tiles", null))
         quickTilesVisible = prefs.getBoolean("quick_tiles_visible", true)
     }
@@ -114,6 +122,17 @@ object AppSettings {
         homeLabel = label
         prefs.edit().putDouble("home_lat", lat).putDouble("home_lon", lon).putString("home_label", label)
             .remove("home_from_phone").apply()
+        if (label.isNotEmpty()) setStepPending("HOME_LOCATION", false)
+    }
+
+    fun setStepPending(id: String, pending: Boolean) {
+        pendingSteps = if (pending) pendingSteps + id else pendingSteps - id
+        prefs.edit().putStringSet("pending_steps", pendingSteps).apply()
+    }
+
+    fun hideBetaNotice() {
+        betaNoticeHidden = true
+        prefs.edit().putBoolean("beta_notice_hidden", true).apply()
     }
 
     fun resetHomeLocation() = updateHomeLocation(DEFAULT_HOME_LAT, DEFAULT_HOME_LON, label = "")

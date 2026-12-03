@@ -75,11 +75,11 @@ private data class StateItem(val icon: ImageVector, val label: String, val value
  * Mirrors the dashboard's "Current state" section. Uses the same cached [NowModel] as the Now tab.
  */
 @Composable
-fun StateScreen(model: NowModel, modifier: Modifier = Modifier) {
+fun StateScreen(model: NowModel, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
     val data = model.data
     val error = model.error
     if (data == null && error != null) {
-        ErrorMessage(message = error, onRetry = model::retry, modifier = modifier)
+        ErrorMessage(message = error, onRetry = model::retry, onOpenSettings = onOpenSettings, modifier = modifier)
         return
     }
 

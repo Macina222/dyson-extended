@@ -53,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import pl.mzych.dysonextended.data.AppSettings
 import pl.mzych.dysonextended.data.guideSteps
 import pl.mzych.dysonextended.data.showWelcome
+import pl.mzych.dysonextended.data.StepId
 import pl.mzych.dysonextended.data.ThemeMode
 import pl.mzych.dysonextended.ui.theme.DysonExtendedTheme
 
@@ -103,15 +104,27 @@ fun DysonApp() {
     var guideStep by rememberSaveable { mutableIntStateOf(0) }
     // Opened via "I already have a collector": back from the last step goes straight back to Welcome.
     var guideJumped by rememberSaveable { mutableStateOf(false) }
+    // Opened for one skipped step from a Settings reminder: Next or back closes it again.
+    var guideSingle by rememberSaveable { mutableStateOf(false) }
     var guideBack by remember { mutableStateOf(BackPreview()) }
     val openGuide = { jumpToEnd: Boolean ->
         guideJumped = jumpToEnd
+        guideSingle = false
         guideStep = if (jumpToEnd) guideSteps(AppSettings.onboardingDevice).lastIndex else 0
         guideBack = BackPreview()
         guideOpen = true
     }
+    val openGuideStep = { id: StepId ->
+        guideJumped = false
+        guideSingle = true
+        guideStep = guideSteps(AppSettings.onboardingDevice).indexOfFirst { it.id == id }.coerceAtLeast(0)
+        guideBack = BackPreview()
+        guideOpen = true
+    }
+    // The beta notice shows once per app start until "Don't show again" is ticked.
+    var betaNoticeClosed by rememberSaveable { mutableStateOf(false) }
     fun guideStepBack() {
-        if (guideStep == 0 || (guideJumped && guideStep == guideSteps(AppSettings.onboardingDevice).lastIndex)) guideOpen = false
+        if (guideSingle || guideStep == 0 || (guideJumped && guideStep == guideSteps(AppSettings.onboardingDevice).lastIndex)) guideOpen = false
         else guideStep--
     }
     // Quick Tiles editor: a full page over the tabs (and over Settings when opened from there).
@@ -190,6 +203,14 @@ fun DysonApp() {
                 onSkip = AppSettings::markOnboardingSeen,
             )
         }
+        if (!showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen) && !guideOpen && !learnMoreOpen &&
+            !AppSettings.betaNoticeHidden && !betaNoticeClosed
+        ) {
+            BetaNoticeDialog(onClose = { dontShowAgain ->
+                if (dontShowAgain) AppSettings.hideBetaNotice()
+                betaNoticeClosed = true
+            })
+        }
         AnimatedVisibility(
             visible = settingsOpen,
             enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
@@ -200,6 +221,7 @@ fun DysonApp() {
                 onBack = { settingsOpen = false },
                 onEditQuickTiles = openTilesEditor,
                 onOpenGuide = { openGuide(false) },
+                onOpenGuideStep = openGuideStep,
                 onOpenWhatsInside = { learnMoreOpen = true },
                 modifier = Modifier.predictiveBack(settingsBack),
             )
@@ -237,7 +259,7 @@ fun DysonApp() {
         ) {
             GuideScreen(
                 step = guideStep,
-                onStep = { guideStep = it },
+                onStep = { if (guideSingle) guideOpen = false else guideStep = it },
                 onBack = ::guideStepBack,
                 onClose = { guideOpen = false },
                 onFinished = {
@@ -314,9 +336,10 @@ private fun MainTabs(
                                 TileTarget.SETTINGS -> onOpenSettings()
                             }
                         },
+                        onOpenSettings = onOpenSettings,
                     )
                     AppTab.OUTSIDE -> TipsScreen(tipsModel, nowModel)
-                    AppTab.STATE -> StateScreen(nowModel)
+                    AppTab.STATE -> StateScreen(nowModel, onOpenSettings)
                     AppTab.CHARTS -> ChartsScreen()
                     AppTab.REPORTS -> ReportsScreen(nowModel)
                 }

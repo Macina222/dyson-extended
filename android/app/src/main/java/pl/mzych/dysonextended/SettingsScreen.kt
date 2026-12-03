@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -99,6 +100,7 @@ import pl.mzych.dysonextended.data.AppSettings
 import pl.mzych.dysonextended.data.normalizeCollectorUrl
 import pl.mzych.dysonextended.data.HistoryStore
 import pl.mzych.dysonextended.data.ThemeMode
+import pl.mzych.dysonextended.data.StepId
 import pl.mzych.dysonextended.data.testCollector
 import kotlin.math.roundToInt
 
@@ -125,6 +127,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onEditQuickTiles: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenGuideStep: (StepId) -> Unit,
     onOpenWhatsInside: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -167,13 +170,29 @@ fun SettingsScreen(
                     return@Column
                 }
                 if (AppSettings.collectorUrl.isBlank()) {
-                    SetupNeededBanner(onOpenGuide = onOpenGuide, onGoToSetup = {
-                        advancedOpen = true
-                        scope.launch {
-                            delay(400)   // let Advanced unfold first
-                            collectorCard.bringIntoView()
-                        }
-                    })
+                    ReminderCard(Icons.Rounded.Router, "Collector not set up",
+                        "Enter your collector's address to see your purifier's data.",
+                        "Set up collector", onOpenGuide,
+                        "Enter address", {
+                            advancedOpen = true
+                            scope.launch {
+                                delay(400)   // let Advanced unfold first
+                                collectorCard.bringIntoView()
+                            }
+                        })
+                }
+                // Optional guide steps skipped during setup.
+                if (StepId.NOTIFY.name in AppSettings.pendingSteps) {
+                    ReminderCard(Icons.Rounded.Notifications, "Notifications not set up",
+                        "Get notified about an empty water tank, pollution episodes and good times to air the flat.",
+                        "Do it now", { onOpenGuideStep(StepId.NOTIFY) },
+                        "Dismiss", { AppSettings.setStepPending(StepId.NOTIFY.name, false) })
+                }
+                if (StepId.HOME_LOCATION.name in AppSettings.pendingSteps) {
+                    ReminderCard(Icons.Rounded.Home, "Home location not set",
+                        "The Outside tab uses Warsaw until you set your own place.",
+                        "Do it now", { onOpenGuideStep(StepId.HOME_LOCATION) },
+                        "Dismiss", { AppSettings.setStepPending(StepId.HOME_LOCATION.name, false) })
                 }
                 GeneralSection(onEditQuickTiles)
                 RoomSection()
@@ -217,9 +236,13 @@ private fun SettingsCard(icon: ImageVector, title: String, subtitle: String? = n
 
 // --- Setup needed ------------------------------------------------------------------------------
 
-/** Top of Settings while no collector address is saved: what's missing + a jump to it. */
+/** Top of Settings: something not set up yet (collector, or a skipped guide step) + two actions. */
 @Composable
-private fun SetupNeededBanner(onOpenGuide: () -> Unit, onGoToSetup: () -> Unit) {
+private fun ReminderCard(
+    icon: ImageVector, title: String, text: String,
+    primary: String, onPrimary: () -> Unit,
+    secondary: String, onSecondary: () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -230,14 +253,14 @@ private fun SetupNeededBanner(onOpenGuide: () -> Unit, onGoToSetup: () -> Unit) 
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Router, contentDescription = null, modifier = Modifier.size(22.dp))
-                Text("Collector not set up", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 8.dp))
             }
-            Text("Enter your collector's address to see your purifier's data.", style = MaterialTheme.typography.bodyMedium)
+            Text(text, style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenGuide) { Text("Set up collector") }
-                OutlinedButton(onClick = onGoToSetup) { Text("Enter address") }
+                Button(onClick = onPrimary) { Text(primary) }
+                OutlinedButton(onClick = onSecondary) { Text(secondary) }
             }
         }
     }
@@ -317,8 +340,8 @@ private fun AboutSection(onOpenWhatsInside: () -> Unit) {
         }
         Text(
             "Live air quality, history and reports for a Dyson Purifier Humidify+Cool Formaldehyde (PH2). " +
-                "A phone at home logs the purifier every minute over local MQTT; this app and the desktop " +
-                "dashboard read it over Tailscale. Hobby project, not affiliated with Dyson.",
+                "A collector at home logs the purifier every minute over local MQTT; this app reads it over " +
+                "Tailscale. Hobby project, not affiliated with Dyson.",
             style = MaterialTheme.typography.bodyMedium,
         )
         // The same 5 cards as on the Welcome screen.
@@ -339,7 +362,7 @@ private fun AboutSection(onOpenWhatsInside: () -> Unit) {
 private fun DataSourcesSection() {
     SettingsCard(Icons.Rounded.Sensors, "Where the data comes from") {
         SourceLine(Icons.Rounded.Router, "Your purifier",
-            "Read every minute by the collector phone at home (local MQTT) and served over Tailscale. " +
+            "Read every minute by the collector at home (local MQTT) and served over Tailscale. " +
                 "Charts and Reports use a copy kept on this phone.")
         SourceLine(Icons.Rounded.Air, "Outdoor air now",
             "GIOŚ — the Polish Chief Inspectorate of Environmental Protection, nearest station to your home location.")
@@ -428,7 +451,7 @@ private fun DiagnoseSection() {
     var results by remember { mutableStateOf<List<CheckResult>?>(null) }
 
     SettingsCard(Icons.Rounded.HealthAndSafety, "Diagnose setup",
-        "Checks every link from this phone to the purifier, like diagnose.py on the PC.") {
+        "Checks every link from this phone to the purifier.") {
         FilledTonalButton(
             enabled = !running,
             onClick = {

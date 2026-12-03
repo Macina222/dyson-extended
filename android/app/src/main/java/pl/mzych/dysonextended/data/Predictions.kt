@@ -39,8 +39,6 @@ enum class HowKind { SOURCE, METHOD, NUMBERS, NOTE }
 
 data class HowLine(val kind: HowKind, val text: String)
 
-private const val SAME_AS_DASHBOARD = "Same calculation as the dashboard on the PC."
-
 data class Maintenance(
     val filter: MaintenanceInfo?,   // null → no filter data logged
     val water: MaintenanceInfo,
@@ -163,7 +161,6 @@ private fun predictFilterLife(rows: List<Reading>): MaintenanceInfo? {
             HowLine(HowKind.NUMBERS, if (dailyOnHours >= 0.5)
                 "It runs ${f1(dailyOnHours)} h a day on average (since the last filter change) → ${f0(remDays)} days → ~$estDate."
             else "It ran very little so far, so 12 h a day is assumed → ${f0(remDays)} days → ~$estDate."),
-            HowLine(HowKind.NOTE, SAME_AS_DASHBOARD),
         ),
     )
 }
@@ -264,7 +261,6 @@ private fun predictDeepClean(rows: List<Reading>): MaintenanceInfo {
                 "${f0(cycleTotal)} h cycle left. It only moves while the humidifier mists."),
             HowLine(HowKind.METHOD, methodText),
             HowLine(HowKind.NUMBERS, "${f0(currentH)} h × ${f1(wallPerCltrHour)} = ${f0(remWallHours)} h ≈ ${f0(remDays)} days → ~$estDate."),
-            HowLine(HowKind.NOTE, SAME_AS_DASHBOARD),
         ),
     )
 }
@@ -333,7 +329,7 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
     val refillText = when {
         lastRefill == null -> "No refill seen yet, so misting is counted from the start of the history"
         lastRefill in autoRefills -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (detected)"
-        else -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (your note from the dashboard)"
+        else -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (your note)"
     }
 
     if (!hasWacd) {
@@ -396,7 +392,7 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
             method,
             HowLine(HowKind.NUMBERS, "$refillText; misted ${f1(usedMist)} h since → ${f1(remMist)} h (~${f0(remPct)} %) left."),
             HowLine(HowKind.NUMBERS, timeText),
-            HowLine(HowKind.NOTE, "$SAME_AS_DASHBOARD Refill notes typed in the dashboard reach the phone through the collector."),
+            HowLine(HowKind.NOTE, "Refill notes saved on the collector count too."),
         ),
     )
 }

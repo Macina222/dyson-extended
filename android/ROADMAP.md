@@ -220,6 +220,10 @@ Dashboard na komputerze (zostaje jako dodatek), notatki z telefonu (4b), AI Brie
 
 ## Przyszłe zadania (zapisane 3 grudnia 2026)
 
+### Natywne powiadomienia Androida (daleka przyszłość)
+Zamiast ntfy: powiadomienia wysyłane przez samą aplikację (praca w tle / FCM). Do tego czasu krok „Notifications”
+w przewodniku i przypomnienie w Ustawieniach zostają przy `setup.py --notify` + ntfy.
+
 ### Ikona aplikacji ✅ (3 grudnia 2026)
 Zrobione: `res/drawable/ic_launcher_foreground.xml` (wektor Air, #2C4374, ×2,2 w strefie bezpiecznej),
 `ic_launcher_background.xml` (#DCE2FF); ten sam wektor jako `<monochrome>`. Pierwotny plan — ikona ta sama co w Settings → About:
