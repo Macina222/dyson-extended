@@ -170,6 +170,53 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
    szara „Past · czas”, a „No new data”, gdy collector milczy > 10 min (nie wiadomo, czy skok trwa).
 2. ⏸ **4b: Dodawanie notatek z telefonu** (odłożone przez użytkownika) („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
 
+## Przyszłe zadania (zapisane 3 grudnia 2026)
+
+### Ikona aplikacji
+Dziś aplikacja ma domyślną ikonę Android Studio. Nowa ikona = ta sama co w Settings → About:
+ikona wiatru `Icons.Rounded.Air` w kółku w kolorze `primaryContainer` (zgodnie z decyzją użytkownika „ikona ta co
+w About jest w porządku”). Do zrobienia: adaptive icon (`res/drawable/ic_launcher_foreground.xml` z wektorem Air,
+tło w kolorze motywu) + wersja monochromatyczna dla ikon tematycznych Androida 13+ (`<monochrome>`).
+
+### Welcome Screen + tryb demo (przed onboardingiem)
+Pierwsze uruchomienie zaczyna się od ekranu powitalnego: co robi aplikacja (kilka zdań + obrazki/ikony),
+a pod spodem dwa wybory:
+- **„Set up”** → onboarding (niżej),
+- **„Try with demo data”** → pominięcie onboardingu i aplikacja działająca na **sztucznych danych**, żeby
+  zobaczyć, jak wszystko wygląda, zanim ktoś postawi collector.
+Tryb demo: wszystkie zakładki (Now, Outside, State, Charts, Reports) mają dane — np. kilka dni wygenerowanych
+odczytów z realistycznymi skokami (gotowanie, okno), zbiornik, filtr; wyraźny pasek „Demo data” na górze
+i łatwe wyjście do konfiguracji (z paska i z Settings). Demo nie może mieszać się z prawdziwą historią
+(osobne pliki / pamięć). Do przemyślenia przed startem: dane generowane w aplikacji czy dołączony plik
+(np. przycięty `data/env.csv`); Outside w demo — prawdziwa pogoda czy też sztuczna.
+
+### Onboarding nowych użytkowników
+Ekran(y) pierwszego uruchomienia, krok po kroku, dla kogoś, kto ma tylko oczyszczacz i telefon:
+1. **Wybór urządzenia na collector** (decyzja użytkownika: instrukcja dopasowana do urządzenia). Collector to
+   dowolne zawsze włączone urządzenie w tej samej sieci co oczyszczacz:
+   - **stary telefon z Androidem** (jak dziś: Termux + Termux:API + Termux:Boot),
+   - **Raspberry Pi** (Raspberry Pi OS / Linux),
+   - **laptop / komputer, który zawsze jest włączony** (Linux, Windows, macOS).
+   Użytkownik wybiera urządzenie, a dalsze kroki pokazują się tylko dla niego.
+2. **Wymagania wstępne** (zależnie od urządzenia): Dyson PH2 (lub zgodny), Python 3, Tailscale na collectorze
+   i na telefonie z aplikacją; opcjonalnie komputer z dashboardem i Syncthing.
+3. **Konfiguracja collectora**, osobno dla każdego urządzenia: skopiowanie `logger.py` / `api.py` / `notify.py`
+   (+ `start.sh`), dane logowania MQTT oczyszczacza, autostart i test `/api/now`. Autostart:
+   - telefon: Termux:Boot (`~/.termux/boot/start-dyson.sh`),
+   - Raspberry Pi / Linux: usługa systemd,
+   - Windows: Harmonogram zadań (Task Scheduler) przy starcie; macOS: launchd.
+   Do sprawdzenia przed startem: co w `collector/` zależy od Termuxa (ścieżki `~/storage/shared/DysonData`,
+   bateria przez `termux-battery-status`, `deploy.sh` przez SSH na port 8022) i jak to uogólnić
+   (np. bateria tylko na telefonie, ścieżka danych z ustawień).
+4. **Rezerwacja adresu IP oczyszczacza** w routerze (DHCP reservation), żeby collector zawsze go znalazł.
+5. Na końcu: adres collectora w aplikacji (dziś Settings → Advanced) + test połączenia.
+Przed startem: przemyśleć, ile z tego ma być w aplikacji, a ile w README / instrukcji na GitHubie.
+
+### Pierwsza publikacja na GitHubie (z prowadzeniem krok po kroku)
+Kiedy aplikacja będzie gotowa: Claude prowadzi użytkownika przez pierwsze wydanie — podpisany APK
+(keystore, którego nie wolno zgubić ani wrzucić do repo), numer wersji, GitHub Release z plikiem APK
+i opisem zmian, README z instrukcją instalacji. Wszystko klik po kliku.
+
 ## Etap 5 — Dodatki
 
 - **Widżet na ekran główny**: buźka + PM2.5 + stan zbiornika (Jetpack Glance).
