@@ -28,7 +28,7 @@ python diagnose.py [--peer HOST] [--ssh-user u0_a27] [--json]
 ./deploy.sh
 ```
 
-`collector/setup.py` is the one-time purifier setup (Dyson account login with an e-mailed code via `libdyson_rest`, pick the purifier, its IP, local MQTT check under its own client ID) and writes `~/.dyson_local.json`, which `logger.py` reads; `logger.py` exits with a hint when that file is missing. `--ip` changes only the IP, `--check` only tests. The Dyson password/token is never stored.
+`collector/setup.py` is the one-time purifier setup (Dyson account login with an e-mailed code via `libdyson_rest`, pick the purifier, its IP, local MQTT check under its own client ID) and writes `~/.dyson_local.json`, which `logger.py` reads; `logger.py` exits with a hint when that file is missing. `--ip` changes only the IP, `--check` only tests, `--notify` (also offered after the first setup) picks a random ntfy topic (`dyson-ext-…`), merges it into `~/notify_config.json` (keeps the dashboard's other keys) and sends a test push. The Dyson password/token is never stored.
 
 Off the phone (Raspberry Pi, Linux/Windows/macOS computer) the collector runs via `collector/run.py`: a stdlib supervisor that keeps `logger.py`, `api.py` and `notify.py` going (restart delays 10/10/30 s, logs in `<data dir>/logs`), and `--install` / `--uninstall` set up autostart (systemd user unit, Windows Task Scheduler, launchd; `--dry-run` prints the steps). The data folder is `$DYSON_DATA_DIR` (set by `run.py --data-dir`, default `~/DysonData`); `logger.py` falls back to `~/storage/shared/DysonData` when `~/storage/shared` exists (Termux), and `api.py`'s `CANDIDATES` list both. On non-Termux devices `read_battery` reads a Linux laptop battery from sysfs or reports "no battery on this collector".
 

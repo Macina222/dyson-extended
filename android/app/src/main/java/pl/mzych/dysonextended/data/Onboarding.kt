@@ -13,7 +13,7 @@ enum class CollectorDevice(val label: String, val hint: String, val isComputer: 
     WINDOWS("Windows", "Windows 10 or 11", isComputer = true),
 }
 
-enum class StepId { DEVICE, NEEDS, INSTALL, CONNECT_PURIFIER, RESERVE_IP, START, CONNECT_APP }
+enum class StepId { DEVICE, NEEDS, INSTALL, CONNECT_PURIFIER, RESERVE_IP, START, NOTIFY, CONNECT_APP }
 
 data class GuideStep(
     val id: StepId,
@@ -24,6 +24,8 @@ data class GuideStep(
     val note: String? = null,
     /** Section of docs/collector-setup.md for "See instructions on GitHub". */
     val anchor: String,
+    /** Can be skipped ("Optional" label, "Skip" instead of "Done, next"). */
+    val optional: Boolean = false,
 )
 
 const val REPO_URL = "https://github.com/Macina222/dyson-extended"
@@ -32,7 +34,8 @@ private const val DOC_URL = "$REPO_URL/blob/main/docs/collector-setup.md"
 /** Every anchor the guide links to; docs/collector-setup.md must have a heading for each. */
 val GUIDE_ANCHORS = setOf(
     "choose-the-collector-device", "what-you-need", "install-android-phone", "install-raspberry-pi",
-    "install-computer", "connect-your-purifier", "reserve-the-purifiers-ip", "start-automatically", "connect-the-app",
+    "install-computer", "connect-your-purifier", "reserve-the-purifiers-ip", "start-automatically", "notifications",
+    "connect-the-app",
 )
 
 fun githubLink(anchor: String): String = "$DOC_URL#$anchor"
@@ -44,7 +47,7 @@ const val PRIVACY_NOTE = "Your data stays home. Your Dyson password is sent only
     "purifier's local key — it is never saved. After that the collector talks to the purifier only on your home " +
     "network. There is no Dyson Extended server: readings go from your collector straight to your phone."
 
-/** The 7 steps; [device] == null (not chosen yet) gives generic wording with the Linux commands. */
+/** The 8 steps; [device] == null (not chosen yet) gives generic wording with the Linux commands. */
 fun guideSteps(device: CollectorDevice?): List<GuideStep> {
     val d = device ?: CollectorDevice.LINUX
     // Raspberry Pi OS, Debian/Ubuntu and macOS have no bare `python` and block system-wide pip, so they
@@ -160,6 +163,18 @@ fun guideSteps(device: CollectorDevice?): List<GuideStep> {
                 anchor = "start-automatically",
             )
         },
+        GuideStep(
+            StepId.NOTIFY, "Notifications",
+            "The collector can send notifications to this phone, even when the app is closed: water tank empty, " +
+                "pollution episodes, a good time to air the flat (quiet at night). Install the free ntfy app " +
+                "(F-Droid or Google Play), then run this on the collector — it shows a private topic name: in ntfy " +
+                "tap + and subscribe to it. A test notification follows.",
+            listOf(cd, "$py setup.py --notify"),
+            note = "Notifications go through the public ntfy.sh server under your random topic name — only someone " +
+                "who knows the name can read them. Their text includes readings such as \"PM2.5 41 µg/m³\".",
+            anchor = "notifications",
+            optional = true,
+        ),
         GuideStep(
             StepId.CONNECT_APP, "Connect this app",
             "Open the Tailscale app on this phone, tap the collector and copy its address (100.x.y.z or a name " +

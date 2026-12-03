@@ -138,6 +138,24 @@ ln -sf ~/dyson-extended/collector/start.sh ~/.termux/boot/start-dyson.sh
 Open the Termux:Boot app once, turn off battery optimisation for Termux in Android settings, and keep the phone
 charging.
 
+## Notifications
+
+*Optional.* The collector can send notifications to your phone, even when the app is closed: water tank empty,
+pollution episodes, a good time to air the flat (quiet at night). Install the free **ntfy** app (F-Droid or
+Google Play), then on the collector:
+
+```bash
+cd ~/dyson-extended/collector
+python setup.py --notify     # Pi / Linux / macOS: ~/dyson-venv/bin/python · Windows: py
+```
+
+It prints a private topic name (like `dyson-ext-k7f3q9x2`): in ntfy tap **+** and subscribe to it. A test
+notification follows. (`setup.py` also offers this at the end of the first setup.)
+
+Notifications go through the public ntfy.sh server under your random topic name — only someone who knows the
+name can read them. Their text includes readings such as "PM2.5 41 µg/m³". Limits and quiet hours can be changed
+from the desktop dashboard (Settings → Notifications) or in `~/notify_config.json`.
+
 ## Connect the app
 
 In the Tailscale app on your phone, tap the collector and copy its address (`100.x.y.z`, or a name ending in

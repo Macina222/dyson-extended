@@ -96,6 +96,8 @@ fun DysonApp() {
     // and from which screen edge it started. The page under the finger follows these.
     var settingsBack by remember { mutableStateOf(BackPreview()) }
     var tabBack by remember { mutableStateOf(BackPreview()) }
+    // "What's inside" cards, opened from the Welcome Screen.
+    var learnMoreOpen by rememberSaveable { mutableStateOf(false) }
     // Collector setup guide (7 steps): over everything, opened from Welcome, "Collector not set up" or Settings.
     var guideOpen by rememberSaveable { mutableStateOf(false) }
     var guideStep by rememberSaveable { mutableIntStateOf(0) }
@@ -141,6 +143,11 @@ fun DysonApp() {
             throw e
         }
     }
+    // Back on "What's inside": back to Welcome.
+    PredictiveBackHandler(enabled = learnMoreOpen && !guideOpen) { events ->
+        events.collect { }
+        learnMoreOpen = false
+    }
     // Back in the guide: one step back (the page dips with the finger), closing it from the first step.
     PredictiveBackHandler(enabled = guideOpen) { events ->
         try {
@@ -177,10 +184,21 @@ fun DysonApp() {
         // First run (fresh install): Welcome over the tabs until Skip or a finished setup.
         if (showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen)) {
             WelcomeScreen(
+                onLearnMore = { learnMoreOpen = true },
                 onSetUp = { openGuide(false) },
                 onHaveCollector = { openGuide(true) },
                 onSkip = AppSettings::markOnboardingSeen,
             )
+        }
+        AnimatedVisibility(
+            visible = learnMoreOpen,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+        ) {
+            LearnMoreScreen(onSetUp = {
+                learnMoreOpen = false
+                openGuide(false)
+            })
         }
         AnimatedVisibility(
             visible = settingsOpen,

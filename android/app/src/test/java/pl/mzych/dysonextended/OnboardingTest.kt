@@ -16,7 +16,7 @@ import pl.mzych.dysonextended.data.showWelcome
 class OnboardingTest {
     private val devices = listOf(null) + CollectorDevice.entries
 
-    @Test fun sevenStepsForEveryDevice() = devices.forEach { d ->
+    @Test fun allStepsForEveryDevice() = devices.forEach { d ->
         assertEquals(StepId.entries.toList(), guideSteps(d).map { it.id })
     }
 
@@ -90,5 +90,15 @@ class OnboardingTest {
             line.removePrefix("## ").lowercase().filter { it.isLetterOrDigit() || it == ' ' || it == '-' }.replace(' ', '-')
         }.toSet()
         assertEquals(GUIDE_ANCHORS, slugs)
+    }
+
+    /** Optional step between autostart and connecting the app: setup.py --notify, explained with ntfy. */
+    @Test fun notificationsStepIsOptionalAndRunsSetupNotify() = CollectorDevice.entries.forEach { d ->
+        val steps = guideSteps(d)
+        val i = steps.indexOfFirst { it.id == StepId.NOTIFY }
+        assertEquals(steps.indexOfFirst { it.id == StepId.START } + 1, i)
+        assertTrue(steps[i].optional)
+        assertTrue(steps[i].commands.last().endsWith("setup.py --notify"))
+        assertTrue(steps[i].note.orEmpty().contains("ntfy.sh"))
     }
 }

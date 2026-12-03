@@ -8,6 +8,7 @@ saved: afterwards logger.py talks to the purifier locally with the saved credent
     python setup.py          full setup (first time, or a new purifier)
     python setup.py --ip     only change the purifier's IP address (e.g. after a router change)
     python setup.py --check  only test the saved settings against the purifier
+    python setup.py --notify set up push notifications (ntfy) — also offered at the end of the setup
 
 Then start the collector: ./start.sh on a Termux phone, python run.py elsewhere.
 
@@ -18,6 +19,9 @@ import getpass
 import ipaddress
 import json
 import os
+import secrets
+import string
+import urllib.request
 import sys
 import threading
 import time
@@ -25,6 +29,8 @@ from datetime import datetime, timezone
 
 HOME = os.path.expanduser("~")
 CFG = os.path.join(HOME, ".dyson_local.json")   # same file logger.py reads
+NOTIFY_CFG = os.path.join(HOME, "notify_config.json")   # read by notify.py (the dashboard can push it too)
+NTFY_SERVER = "https://ntfy.sh"
 MQTT_PORT = 1883
 CHECK_TIMEOUT_S = 15
 # Not the logger's client: two MQTT clients with one ID keep kicking each other off the purifier.
@@ -176,14 +182,53 @@ def check(cfg):
     return ok
 
 
+def setup_notifications():
+    """Picks (or keeps) a private ntfy topic, saves it for notify.py and sends a test notification."""
+    try:
+        with open(NOTIFY_CFG) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        cfg = {}
+    topic = cfg.get("topic")
+    if topic and ask(f"Notifications already go to topic '{topic}'. Keep it? (y/n)", default="y").lower() == "y":
+        pass
+    else:
+        # Random, so nobody can guess it: on ntfy.sh anyone who knows a topic can read it.
+        topic = "dyson-ext-" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(10))
+    cfg["topic"] = topic
+    cfg.setdefault("server", NTFY_SERVER)
+    tmp = NOTIFY_CFG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(cfg, f, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, NOTIFY_CFG)
+    print(f"Saved {NOTIFY_CFG}.")
+    print("\nOn your phone: install the ntfy app (F-Droid or Google Play), tap +, and subscribe to")
+    print(f"    {topic}")
+    print(f"(server {cfg['server']}). You'll get: water tank empty, pollution episodes, good times to air the flat.")
+    body = json.dumps({"topic": topic, "title": "Dyson Extended", "priority": 3,
+                       "message": "Notifications work! This is a test from your collector."}).encode()
+    req = urllib.request.Request(cfg["server"].rstrip("/"), data=body,
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        urllib.request.urlopen(req, timeout=15).read()
+        print("→ Test notification sent — it shows up once you've subscribed.")
+    except OSError as e:
+        print(f"  Couldn't send the test notification ({e}). Check the internet connection and run  python setup.py --notify")
+
+
 def main():
     p = argparse.ArgumentParser(description="Dyson Extended collector setup")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--ip", action="store_true", help="only change the purifier's IP address")
     g.add_argument("--check", action="store_true", help="only test the saved settings")
+    g.add_argument("--notify", action="store_true", help="set up push notifications (ntfy)")
     args = p.parse_args()
 
     print("Dyson Extended — collector setup\n")
+    if args.notify:
+        setup_notifications()
+        sys.exit(0)
     saved = load()
     if args.check or args.ip:
         if not saved:
@@ -204,6 +249,8 @@ def main():
     save(cfg)
     print(f"Saved {CFG}.")
     ok = check(cfg)
+    if ask("\nSet up push notifications on your phone now? (y/n)", default="y").lower() == "y":
+        setup_notifications()
     start = ("./start.sh" if "com.termux" in os.environ.get("PREFIX", "")
              else "python run.py   (or  python run.py --install  to start it automatically)")
     print(f"\nDone. Start (or restart) the collector:  {start}" if ok else

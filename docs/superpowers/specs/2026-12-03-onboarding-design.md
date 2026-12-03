@@ -48,6 +48,15 @@ icons (live air quality & reports · filter / tank / deep-clean predictions · "
 - **Skip for now** (text button) → the app (today's "Collector not set up" screens).
 Any of the three sets `onboardingSeen = true`. Back on the Welcome Screen = leave the app (normal system back).
 
+### "What's inside" (added 2026-12-03, user decision)
+A **What's inside** button on the Welcome Screen (above Set up) opens 5 swipeable cards (dots, Next, Skip → guide,
+back → Welcome), each with a sample made of the app's real components: 1) history & reports (Sparkline + "97 % Good
+day" ring), 2) spikes with cause + outdoor air (SpikesCard with an ongoing and a past event), 3) maintenance +
+notifications (Quick tiles: tank / filter in alert / deep clean), 4) privacy first & open source (home diagram:
+purifier → collector → phone; Dyson account "only once, during setup"), 5) modern Android & your way (theme choice,
+limits vs WHO) with **Set up** and "Not convinced yet? A demo with sample data is coming soon." (becomes a button
+with the demo mode). Copy says what Dyson Extended adds — no claims about what MyDyson can't do.
+
 ### Guide
 Full-page overlay above the tabs (like Settings), progress indicator "Step n of 7", **Back** / **Next** buttons,
 predictive back = previous step (from step 1 → Welcome if it was opened from there, else close). Each step:

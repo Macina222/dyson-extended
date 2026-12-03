@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -52,6 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -97,7 +99,13 @@ private val OK_GREEN = Color(0xFF22C55E)
 
 /** First-run screen (fresh install only): what the app does, then Set up / I already have a collector / Skip. */
 @Composable
-fun WelcomeScreen(onSetUp: () -> Unit, onHaveCollector: () -> Unit, onSkip: () -> Unit, modifier: Modifier = Modifier) {
+fun WelcomeScreen(
+    onLearnMore: () -> Unit,
+    onSetUp: () -> Unit,
+    onHaveCollector: () -> Unit,
+    onSkip: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Surface(modifier.fillMaxSize()) {
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 24.dp),
@@ -126,6 +134,7 @@ fun WelcomeScreen(onSetUp: () -> Unit, onHaveCollector: () -> Unit, onSkip: () -
                 Feature(Icons.Rounded.Shield, "Your data stays home — no Dyson Extended server")
             }
             Spacer(Modifier.height(16.dp))
+            FilledTonalButton(onClick = onLearnMore, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("What's inside") }
             Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Set up") }
             OutlinedButton(onClick = onHaveCollector, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Text("I already have a collector")
@@ -194,6 +203,11 @@ fun GuideScreen(
             ) { i ->
                 StepContent(steps[i], onFinished = onFinished)
             }
+            if (s.optional) {
+                TextButton(onClick = { onStep(step + 1) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("Skip — maybe later")
+                }
+            }
             if (s.id != StepId.CONNECT_APP) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -227,6 +241,11 @@ private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
             Icon(stepIcon(s.id), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(34.dp))
         }
+        if (s.optional) {
+            Text("Optional", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 4.dp))
+        }
         Text(s.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(s.body, style = MaterialTheme.typography.bodyLarge)
 
@@ -255,6 +274,7 @@ private fun stepIcon(id: StepId): ImageVector = when (id) {
     StepId.CONNECT_PURIFIER -> Icons.Rounded.Key
     StepId.RESERVE_IP -> Icons.Rounded.Lan
     StepId.START -> Icons.Rounded.PlayCircle
+    StepId.NOTIFY -> Icons.Rounded.Notifications
     StepId.CONNECT_APP -> Icons.Rounded.Link
 }
 

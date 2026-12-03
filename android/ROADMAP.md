@@ -198,7 +198,12 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
    Welcome tylko przy świeżej instalacji (Set up / I already have a collector / Skip for now); przewodnik 7 kroków
    dopasowany do urządzenia (`data/Onboarding.kt`, `OnboardingScreen.kt`), w każdym „See instructions on GitHub”
    → `docs/collector-setup.md`; wejścia: ekran „Collector not set up”, ramka w Settings, karta Collector.
-   `start.sh` działa z folderu repo i przez dowiązanie Termux:Boot. Przycisk demo — później. Pierwotny opis: wybór urządzenia, wymagania, konfiguracja collectora,
+   `start.sh` działa z folderu repo i przez dowiązanie Termux:Boot. Na Welcome „What's inside”: 5 kart
+   przesuwanych (`LearnMoreScreen.kt`) z próbkami prawdziwych elementów aplikacji; na ostatniej wzmianka o demo.
+   Przycisk demo — później (zdanie na karcie 5 zamieni się w przycisk).
+   Krok 7 (opcjonalny) „Notifications”: `setup.py --notify` (też na końcu pierwszej konfiguracji) losuje prywatny
+   temat ntfy, dopisuje go do `~/notify_config.json` i wysyła próbne powiadomienie; w przewodniku uczciwa uwaga,
+   że powiadomienia idą przez publiczny ntfy.sh. Przewodnik ma teraz 8 kroków. Pierwotny opis: wybór urządzenia, wymagania, konfiguracja collectora,
    rezerwacja IP oczyszczacza, test połączenia.
 5. **Pierwsze wydanie** (opis niżej): podpisany APK, numer wersji (dziś `versionName 1.0` / `versionCode 1`),
    GitHub Release, README z instrukcją instalacji — z prowadzeniem klik po kliku.
