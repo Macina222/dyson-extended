@@ -165,20 +165,25 @@ fun buildMonthlyReport(allRows: List<Reading>, month: YearMonth, thresholds: Map
     )
 }
 
+/** The monthly report's episodes (PM2.5, PM10, VOC like detect_spikes), worst first (peak ÷ limit). */
+internal fun allEpisodes(rows: List<Reading>, thresholds: Map<String, Double>): List<Episode> =
+    findEpisodes(rows, thresholds, listOf("pm25", "pm10", "voc"))
+        .sortedByDescending { it.peak / thresholds.getValue(it.key) }
+
 /**
  * Stretches where a sensor stayed above its limit for at least 2 readings. Readings more than
  * 3 minutes apart split a stretch (the dashboard interpolates at most 3 missing minutes).
+ * A stretch that reaches the newest reading is ongoing. Unsorted.
  */
-private fun allEpisodes(rows: List<Reading>, thresholds: Map<String, Double>): List<Episode> {
-    val out = mutableListOf<Pair<Episode, Double>>()
-    for (k in listOf("pm25", "pm10", "voc")) {
+internal fun findEpisodes(rows: List<Reading>, thresholds: Map<String, Double>, keys: List<String>): List<Episode> {
+    val out = mutableListOf<Episode>()
+    for (k in keys) {
         val limit = thresholds[k] ?: continue
         var seg = mutableListOf<Pair<Long, Double>>()
         fun close(isLast: Boolean) {
             if (seg.size >= 2) {
                 val peak = seg.maxBy { it.second }
-                out += Episode(k, seg.first().first, peak.first, peak.second, seg.last().first, ongoing = isLast) to
-                    peak.second / limit
+                out += Episode(k, seg.first().first, peak.first, peak.second, seg.last().first, ongoing = isLast)
             }
             seg = mutableListOf()
         }
@@ -191,7 +196,7 @@ private fun allEpisodes(rows: List<Reading>, thresholds: Map<String, Double>): L
         }
         close(isLast = true)
     }
-    return out.sortedByDescending { it.second }.map { it.first }
+    return out
 }
 
 /** Summary of a month's episodes: how many per sensor, and how long the air took to recover. */

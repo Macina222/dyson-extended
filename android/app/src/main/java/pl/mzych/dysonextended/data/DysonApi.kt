@@ -101,6 +101,14 @@ suspend fun fetchTankNotes(): TankNotes = withContext(Dispatchers.IO) {
     TankNotes(refills = times("refill"), empties = times("tank_empty"))
 }
 
+/** All dashboard notes (time + type), oldest first — for the Charts spike causes. */
+suspend fun fetchUserNotes(): List<UserNote> = withContext(Dispatchers.IO) {
+    val events = getJson("/api/events").getJSONArray("events")
+    List(events.length()) { events.getJSONObject(it) }
+        .map { UserNote(it.getLong("t"), it.optString("type")) }
+        .sortedBy { it.t }
+}
+
 private fun parseNow(json: JSONObject): NowData {
     if (json.has("error")) error(json.getString("error"))
 

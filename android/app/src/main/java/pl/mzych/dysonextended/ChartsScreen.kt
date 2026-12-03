@@ -70,7 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import pl.mzych.dysonextended.data.AppSettings
+import pl.mzych.dysonextended.data.CausedSpike
+import pl.mzych.dysonextended.data.NotesStore
+import pl.mzych.dysonextended.data.UserNote
+import pl.mzych.dysonextended.data.spikeTimeline
 import pl.mzych.dysonextended.data.HistoryStore
 import pl.mzych.dysonextended.data.Reading
 import java.time.Instant
@@ -138,12 +145,17 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
     var range by rememberSaveable { mutableStateOf(ChartRange.fromKey(AppSettings.defaultChartRange)) }
     var metricKey by rememberSaveable { mutableStateOf("pm25") }
     val metric = CHART_METRICS.first { it.key == metricKey }.withSettings()
+    // Dashboard notes for the spike causes: the saved copy first, refreshed with every sync.
+    var notes by remember { mutableStateOf<List<UserNote>>(emptyList()) }
+    // Spike row tapped → its lead sensor's peak is pinned on the chart until the next touch.
+    var pinned by remember { mutableStateOf<CausedSpike?>(null) }
 
     suspend fun syncNow() {
         syncing = true
         syncProgress = 0
         try {
             HistoryStore.sync(context) { syncProgress = it }
+            notes = NotesStore.refresh(context)
             syncError = null
             lastSync = Instant.now()
         } catch (e: Exception) {
@@ -156,6 +168,7 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
     // Show what's stored right away, then fetch what's new — and keep doing that every 2 minutes.
     LaunchedEffect(Unit) {
         readings = HistoryStore.readings(context)
+        notes = NotesStore.cached(context)
         while (true) {
             syncNow()
             delay(SYNC_EVERY_MS)
@@ -197,12 +210,21 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
                 return@Column
             }
 
-            SegmentedChoice(ChartRange.entries, selected = range, label = { it.label }, onSelect = { range = it })
-            MetricChips(selected = metricKey, onSelect = { metricKey = it })
+            SegmentedChoice(ChartRange.entries, selected = range, label = { it.label }, onSelect = { range = it; pinned = null })
+            MetricChips(selected = metricKey, onSelect = { metricKey = it; pinned = null })
 
             val end = readings.last().t
             val start = end - range.hours * 3600L
             val inRange = remember(readings, range) { readings.filter { it.t > start } }
+            // Spikes + causes, off the UI thread. The whole history goes in, so a long spike that began
+            // before the range keeps its real start.
+            val thresholds = AppSettings.thresholds
+            val timeline by produceState(emptyList<CausedSpike>(), readings, range, thresholds, notes) {
+                value = withContext(Dispatchers.Default) {
+                    spikeTimeline(readings, thresholds, notes, fromT = start)
+                }
+            }
+            val pin = pinned?.event?.lead?.takeIf { it.key == metric.key }
 
             Card(
                 shape = RoundedCornerShape(28.dp),
@@ -223,12 +245,25 @@ fun ChartsScreen(modifier: Modifier = Modifier) {
                         metric = metric,
                         startT = start,
                         endT = end,
+                        markers = timeline.flatMap { c -> c.event.members.filter { it.key == metric.key }.map { it.peakT } },
+                        pinned = pin?.let { it.peakT to it.peak },
+                        onTouch = { pinned = null },
                         modifier = Modifier.fillMaxWidth().height(240.dp),
                     )
                 }
             }
 
             StatsRow(inRange, metric)
+            SpikesCard(
+                items = timeline,
+                rangeLabel = range.label,
+                selected = pinned,
+                newestT = end,
+                onSelect = { s ->
+                    if (pinned?.event == s.event) pinned = null
+                    else { metricKey = s.event.lead.key; pinned = s }
+                },
+            )
             BottomBarSpacer()
         }
     }
@@ -296,6 +331,9 @@ private fun BigChart(
     metric: ChartMetric,
     startT: Long,
     endT: Long,
+    markers: List<Long>,
+    pinned: Pair<Long, Double>?,
+    onTouch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Average the readings into BUCKETS slots; empty slots (collector offline) stay null = gap.
@@ -319,6 +357,7 @@ private fun BigChart(
         modifier
             .pointerInput(buckets) {
                 detectTapGestures(onPress = { pos ->
+                    onTouch()
                     touched = indexAt(pos.x, size.width.toFloat())
                     tryAwaitRelease()
                     touched = null
@@ -326,7 +365,7 @@ private fun BigChart(
             }
             .pointerInput(buckets) {
                 detectDragGestures(
-                    onDragStart = { touched = indexAt(it.x, size.width.toFloat()) },
+                    onDragStart = { onTouch(); touched = indexAt(it.x, size.width.toFloat()) },
                     onDrag = { change, _ -> touched = indexAt(change.position.x, size.width.toFloat()) },
                     onDragEnd = { touched = null },
                     onDragCancel = { touched = null },
@@ -418,16 +457,22 @@ private fun BigChart(
             drawPath(path, line, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
 
-        // Touch scrubbing: vertical line, dot and a value bubble.
-        touched?.let { i ->
-            val v = buckets.getOrNull(i) ?: return@let
+        // Spike peaks of this sensor: small dots on the line.
+        markers.forEach { t ->
+            val i = bucketOf(t, startT, endT)
+            val v = buckets.getOrNull(i) ?: return@forEach
+            drawCircle(surface, 5.dp.toPx(), Offset(x(i), y(v)))
+            drawCircle(limitColor, 3.5.dp.toPx(), Offset(x(i), y(v)))
+        }
+
+        /** Vertical line, dot at ([i], [v]) and a bubble with [text]. */
+        fun scrub(i: Int, v: Double, text: String) {
             val xx = x(i)
             drawLine(labelColor.copy(alpha = 0.6f), Offset(xx, topPad), Offset(xx, bottomY), 1.dp.toPx())
             drawCircle(surface, 7.dp.toPx(), Offset(xx, y(v)))
             drawCircle(line, 5.dp.toPx(), Offset(xx, y(v)))
-            val t = startT + span * i / (BUCKETS - 1)
             val bubble = measurer.measure(
-                "${fmt(v)} ${metric.unit}  ·  ${timeFmt("EEE HH:mm", t)}",
+                text,
                 TextStyle(fontFamily = GoogleSansFlex, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = bubbleFg),
             )
             val bw = bubble.size.width + 20.dp.toPx()
@@ -436,7 +481,27 @@ private fun BigChart(
             drawRoundRect(bubbleBg, Offset(bx, 0f), Size(bw, bh), CornerRadius(bh / 2, bh / 2))
             drawText(bubble, topLeft = Offset(bx + 10.dp.toPx(), 6.dp.toPx()))
         }
+
+        // Touch scrubbing shows the bucket's value; a pinned spike peak shows its exact value and time.
+        val i = touched
+        if (i != null) {
+            buckets.getOrNull(i)?.let { v ->
+                scrub(i, v, "${fmt(v)} ${metric.unit}  ·  ${timeFmt("EEE HH:mm", startT + span * i / (BUCKETS - 1))}")
+            }
+        } else if (pinned != null) {
+            val (t, peak) = pinned
+            val pi = bucketOf(t, startT, endT)
+            // The dot sits on the line (bucket mean); the bubble tells the real peak.
+            val v = buckets.getOrNull(pi) ?: peak
+            scrub(pi, v, "Peak ${fmt(peak)} ${metric.unit}  ·  ${timeFmt("EEE HH:mm", t)}")
+        }
     }
+}
+
+/** The bucket a time falls into (same rounding as [bucketize]). */
+private fun bucketOf(t: Long, startT: Long, endT: Long): Int {
+    val span = (endT - startT).coerceAtLeast(1)
+    return (((t - startT).toDouble() / span) * (BUCKETS - 1)).roundToInt().coerceIn(0, BUCKETS - 1)
 }
 
 /** Which bucket a finger at [px] points at (the plot starts after the 44 dp label column). */

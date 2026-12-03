@@ -11,7 +11,7 @@ złożone rzeczy z dashboardu przenosimy dopiero, gdy są naprawdę potrzebne.
 | **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika + wykres „Severity · 6 h”), Quick tiles (0–3 kafelki wybrane przez użytkownika), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
 | **Outside** ☁ | Ikona w pigułce = pogoda teraz (chmurka, zanim przyjdzie prognoza). Domek vs kształt pogody w kolorach IJP, 12 h prognozy z oknem wietrzenia, porady (burza, wiatr, deszcz, smog). Lokalizacja mieszkania w Settings. |
 | **State** | 7 ustawień oczyszczacza + przewidywania filtra, zbiornika i głębokiego czyszczenia (zgodne z dashboardem, `Predictions.kt`). |
-| **Charts** | Pełna historia z lokalnej kopii, zakresy 6 h – 7 dni, odczyt po dotknięciu, min/średnia/P95/max. |
+| **Charts** | Pełna historia z lokalnej kopii, zakresy 6 h – 7 dni, odczyt po dotknięciu, min/średnia/P95/max, skoki z podejrzaną przyczyną. |
 | **Reports** | Raport dzienny (Day): wynik dnia, takeaways, KPI, wykresy kołowe, pasek doby, porównanie z poprzednim dniem. Raport tygodniowy (Week). Raport miesięczny (Month): kalendarz, rytm dnia, IJP, epizody. |
 | **Settings** (⚙ w prawym górnym rogu) | Gotowe (etap 1). |
 
@@ -160,8 +160,15 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
 
 ## Etap 4 — Zdarzenia i notatki
 
-1. **Oś zdarzeń**: wykryte skoki (port `detect_spikes` / `detect_timeline_events`) jako lista z ikonami pod wykresem w Charts.
-2. **Dodawanie notatek z telefonu** („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
+1. ✅ **4a: Skoki z podejrzaną przyczyną** (3 grudnia 2026, projekt `docs/superpowers/specs/2026-12-03-spike-causes-design.md`):
+   karta „Spikes · 24 h” w Charts pod statystykami. Skoki (próg z Settings, wszystkie 5 czujników) nakładające się
+   w czasie łączone w jedno zdarzenie; przyczyna: notatka z dashboardu („You noted: …”) → gotowanie → sprzątanie →
+   okno → spray/chemia (tylko VOC) → „Unknown cause”. Czynności wykrywane jak w dashboardzie (`data/Activities.kt`).
+   Czerwone kropki na wykresie = szczyty; dotknięcie wiersza przypina dymek z dokładnym szczytem. 10 wierszy + „Show all”.
+   Notatki zapamiętane na telefonie (działa offline).
+   Status przy każdym zdarzeniu: czerwona pigułka „● Ongoing · czas” z pulsującą kropką (wiersz podbarwiony),
+   szara „Past · czas”, a „No new data”, gdy collector milczy > 10 min (nie wiadomo, czy skok trwa).
+2. ⏸ **4b: Dodawanie notatek z telefonu** (odłożone przez użytkownika) („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
 
 ## Etap 5 — Dodatki
 
