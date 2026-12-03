@@ -8,7 +8,7 @@ złożone rzeczy z dashboardu przenosimy dopiero, gdy są naprawdę potrzebne.
 
 | Zakładka / element | Zawartość |
 |---|---|
-| **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika + wykres „Severity · 6 h”), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
+| **Now** | Karta jakości powietrza (buźka + ikona dominującego czynnika + wykres „Severity · 6 h”), Quick tiles (0–3 kafelki wybrane przez użytkownika), temperatura i wilgotność z paskiem komfortu, 5 czujników z wykresem z 6 h. Szkielet podczas ładowania, dane trzymane między zakładkami. |
 | **Outside** ☁ | Ikona w pigułce = pogoda teraz (chmurka, zanim przyjdzie prognoza). Domek vs kształt pogody w kolorach IJP, 12 h prognozy z oknem wietrzenia, porady (burza, wiatr, deszcz, smog). Lokalizacja mieszkania w Settings. |
 | **State** | 7 ustawień oczyszczacza + przewidywania filtra, zbiornika i głębokiego czyszczenia (zgodne z dashboardem, `Predictions.kt`). |
 | **Charts** | Pełna historia z lokalnej kopii, zakresy 6 h – 7 dni, odczyt po dotknięciu, min/średnia/P95/max. |
@@ -123,7 +123,16 @@ Aplikacja pobiera dane sama, bez collectora (jak dashboard).
 - Reports: karty **Time in tier** i **Polish air quality index** połączone w jedną „Time in air quality class” z przełącznikiem **Dyson | IJP** (we wszystkich raportach, wybór wspólny dla Day/Week/Month); IJP liczone teraz dla każdego okresu (`DayStats.ijpShares` / `meanIjp`), z porównaniem do poprzedniego okresu. Karta klas i „Main pollutant” na całą szerokość, jedna pod drugą.
 - Settings: „Reset to defaults” (bez „dashboard”); pod progami alarmowymi tabelka zalecanych limitów WHO / Dyson (te same liczby co domyślne progi, ✎ przy zmienionych); przełącznik „I don't know my room's volume” chowa kartę „Air changes” w State (samotna ostatnia karta w siatce State zajmuje całą szerokość).
 
-## Etap 3¾ — Quick Tiles na Now (zaplanowane 3 grudnia 2026, „na później”)
+## Etap 3¾ — Quick Tiles na Now ✅ (3 grudnia 2026)
+
+Zrobione wg `docs/superpowers/specs/2026-12-03-quick-tiles-design.md`: sekcja „Quick tiles” z ołówkiem ✎ pod kartą
+Air quality; domyślnie brak kafelków, tylko przerywana ramka „Press ✎ to customize your Quick Tiles”. Ołówek, ramka
+i przycisk „Edit Quick Tiles” w Settings → General otwierają ten sam edytor (pełny ekran, gest „wstecz” jak w Settings):
+podgląd na żywo, max 3, kolejność strzałkami ↑↓ (bez przeciągania). Przełącznik „Show Quick Tiles on Now” chowa całą
+sekcję. Kafelek „Above limits today” pokazuje najgorszy pojedynczy czujnik (bez sumowania nakładających się minut).
+Dotknięcie kafelka tylko przełącza zakładkę; bateria otwiera Settings. Logika w `data/QuickTiles.kt` (testy `QuickTilesTest`).
+
+Pierwotny plan:
 
 Rząd 1–3 małych kafelków pod kartą Air quality: szybka informacja bez wchodzenia głębiej.
 Użytkownik wybiera, które (max 3); kafelki dzielą szerokość po równo (1 = cała szerokość, 2 = połówki, 3 = trzecie).
@@ -144,7 +153,7 @@ Kandydaci (wszystko z danych, które aplikacja już ma):
 | 🌫 Nawilżanie | „ON · cel 50 %” / „Misting” | /api/now | State |
 | 🔋 Bateria collectora | „78 % ⚡” (ostrzeżenie < 20 %) | /api/now `collector` | Settings → Advanced |
 
-Domyślnie (propozycja): Zbiornik · Na zewnątrz · Filtr.
+Domyślnie (propozycja, zmieniona: domyślnie brak kafelków): Zbiornik · Na zewnątrz · Filtr.
 Wybór w Settings → General („Quick tiles on Now”: lista z przełącznikami, max 3, kolejność przeciąganiem)
 albo długie przytrzymanie kafelka na Now → arkusz z wyborem. Kafelek w stanie alarmu (pusty zbiornik,
 filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez czytania.

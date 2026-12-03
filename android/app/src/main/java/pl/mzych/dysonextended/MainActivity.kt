@@ -1,5 +1,6 @@
 package pl.mzych.dysonextended
 
+import pl.mzych.dysonextended.data.TileTarget
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -141,6 +142,7 @@ fun DysonApp() {
             },
             nowModel = nowModel,
             tipsModel = tipsModel,
+            onEditTiles = openTilesEditor,
             modifier = Modifier.predictiveBack(tabBack, strength = 0.5f),
         )
         AnimatedVisibility(
@@ -196,6 +198,7 @@ private fun MainTabs(
     onOpenSettings: () -> Unit,
     nowModel: NowModel,
     tipsModel: TipsModel,
+    onEditTiles: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -214,7 +217,19 @@ private fun MainTabs(
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 when (AppTab.entries[page]) {
-                    AppTab.NOW -> NowScreen(nowModel)
+                    AppTab.NOW -> NowScreen(
+                        model = nowModel,
+                        tiles = rememberTileInputs(nowModel, tipsModel),
+                        onEditTiles = onEditTiles,
+                        onOpenTile = { target ->
+                            when (target) {
+                                TileTarget.STATE -> scope.launch { pager.slideTo(AppTab.STATE.ordinal, motion.defaultSpatialSpec()) }
+                                TileTarget.OUTSIDE -> scope.launch { pager.slideTo(AppTab.OUTSIDE.ordinal, motion.defaultSpatialSpec()) }
+                                TileTarget.REPORTS -> scope.launch { pager.slideTo(AppTab.REPORTS.ordinal, motion.defaultSpatialSpec()) }
+                                TileTarget.SETTINGS -> onOpenSettings()
+                            }
+                        },
+                    )
                     AppTab.OUTSIDE -> TipsScreen(tipsModel, nowModel)
                     AppTab.STATE -> StateScreen(nowModel)
                     AppTab.CHARTS -> ChartsScreen()

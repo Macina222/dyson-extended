@@ -89,6 +89,8 @@ import pl.mzych.dysonextended.data.fetchTankNotes
 import pl.mzych.dysonextended.data.predictMaintenance
 import java.time.LocalDate
 import pl.mzych.dysonextended.data.DayStats
+import pl.mzych.dysonextended.data.TileInputs
+import pl.mzych.dysonextended.data.TileTarget
 import pl.mzych.dysonextended.data.REPORT_ZONE
 import pl.mzych.dysonextended.data.buildDailyReport
 import pl.mzych.dysonextended.data.severitySeries
@@ -197,7 +199,13 @@ private val PLACEHOLDER_POLLUTANTS = listOf(
 }
 
 @Composable
-fun NowScreen(model: NowModel, modifier: Modifier = Modifier) {
+fun NowScreen(
+    model: NowModel,
+    tiles: TileInputs,
+    onEditTiles: () -> Unit,
+    onOpenTile: (TileTarget) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val data = model.data
     val error = model.error
     when {
@@ -205,7 +213,10 @@ fun NowScreen(model: NowModel, modifier: Modifier = Modifier) {
         data == null && error != null -> ErrorMessage(message = error, onRetry = model::retry, modifier = modifier)
         // Otherwise the layout: skeleton while data == null, cached values after that.
         else -> RefreshBox(isRefreshing = model.refreshing, onRefresh = model::refresh, modifier = modifier) {
-            NowContent(data = data, history = model.history, severity = model.severity, staleError = error)
+            NowContent(
+                data = data, history = model.history, severity = model.severity, staleError = error,
+                quickTiles = { QuickTilesSection(tiles, onEdit = onEditTiles, onOpen = onOpenTile) },
+            )
         }
     }
 }
@@ -218,6 +229,7 @@ private fun NowContent(
     history: History,
     severity: List<Double?>,
     staleError: String?,
+    quickTiles: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val loading = data == null
@@ -251,6 +263,7 @@ private fun NowContent(
         }
 
         AirQualityCard(data, severity, expanded = expanded == "aqi", onToggle = { toggle("aqi") })
+        quickTiles()
 
         SectionTitle("Climate")
         // Healthy humidity depends on temperature (dew point 7–12 °C), clipped to the band from Settings.

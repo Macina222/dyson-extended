@@ -3,6 +3,7 @@ package pl.mzych.dysonextended
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -165,6 +166,25 @@ internal fun QuickTilesPlaceholder(onClick: (() -> Unit)?) {
         Text("Press ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Icon(Icons.Rounded.Edit, contentDescription = "pencil", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         Text(" to customize your Quick Tiles", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * The Quick Tiles part of Now: title + ✎, then the chosen tiles (or the dashed hint when none).
+ * Nothing at all when hidden in Settings.
+ */
+@Composable
+fun QuickTilesSection(inputs: TileInputs, onEdit: () -> Unit, onOpen: (TileTarget) -> Unit) {
+    if (!AppSettings.quickTilesVisible) return
+    val chosen = AppSettings.quickTiles
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { SectionTitle("Quick tiles") }
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit Quick Tiles", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+        if (chosen.isEmpty()) QuickTilesPlaceholder(onClick = onEdit) else QuickTilesRow(chosen, inputs, onOpen)
     }
 }
 
