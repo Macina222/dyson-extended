@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
-private const val FEEDBACK_URL = "https://github.com/Macina222/dyson-extended/issues"
 
 // Draft text: replace with your own words.
 private const val BETA_TEXT =

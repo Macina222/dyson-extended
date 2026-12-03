@@ -1,0 +1,10 @@
+name: Idea or feedback
+description: A wish, a question, or what you think of the app
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea or feedback
+    validations:
+      required: true

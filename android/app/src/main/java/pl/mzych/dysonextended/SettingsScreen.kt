@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material.icons.rounded.Home
@@ -314,6 +315,7 @@ private fun HomeLocationSection() {
 // --- About -------------------------------------------------------------------------------------
 
 private const val GITHUB_URL = "https://github.com/Macina222/dyson-extended"
+const val FEEDBACK_URL = "$GITHUB_URL/issues/new/choose" // GitHub's form picker (.github/ISSUE_TEMPLATE)
 
 @Composable
 private fun AboutSection(onOpenWhatsInside: () -> Unit) {
@@ -354,6 +356,13 @@ private fun AboutSection(onOpenWhatsInside: () -> Unit) {
             Text("Source code on GitHub", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
         }
+        FilledTonalButton(onClick = { uriHandler.openUri(FEEDBACK_URL) }) {
+            Icon(Icons.Rounded.Feedback, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("Send feedback", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
+        Text("Opens a short form on GitHub (needs a free GitHub account).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
