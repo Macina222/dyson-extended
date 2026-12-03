@@ -269,6 +269,13 @@ współrzędne domu do Open-Meteo i GIOŚ (pogoda / jakość powietrza); Tailsca
 (ruch szyfrowany między nimi).
 Przed startem: przemyśleć, ile z tego ma być w aplikacji, a ile w README / instrukcji na GitHubie.
 
+### Lokalizacja w onboardingu (zapisane 3 grudnia 2026, na później)
+Krok przewodnika (np. przed „Connect this app”, opcjonalny): lokalizacja domu dla zakładki Outside
+(zanieczyszczenie i pogoda na zewnątrz — najbliższa stacja GIOŚ + Open-Meteo). Przycisk „Use my current
+location” (jak w Settings → Home location) **z podpisem, że można też wpisać ręcznie** (pola szer./dł. geogr.
+albo wybór na mapie — do decyzji). Uczciwa uwaga o prywatności: przybliżone współrzędne idą do Open-Meteo i GIOŚ.
+Dziś domyślnie Warszawa; poza Polską brak GIOŚ (patrz „Warto” w Drodze do MVP).
+
 ### Pierwsza publikacja na GitHubie (z prowadzeniem krok po kroku)
 Kiedy aplikacja będzie gotowa: Claude prowadzi użytkownika przez pierwsze wydanie — podpisany APK
 (keystore, którego nie wolno zgubić ani wrzucić do repo), numer wersji, GitHub Release z plikiem APK
