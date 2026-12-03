@@ -208,6 +208,17 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
 5. **Pierwsze wydanie** (opis niżej): podpisany APK, numer wersji (dziś `versionName 1.0` / `versionCode 1`),
    GitHub Release, README z instrukcją instalacji — z prowadzeniem klik po kliku.
 
+### ⚠️ WAŻNE w wersji 1.1 — historia w pamięci (zmierzone 3 grudnia 2026)
+Aplikacja trzyma w pamięci każdy odczyt z całej historii (`HistoryStore`, ~525 tys. na rok). Pomiar na komputerze
+dla 1 roku: **~235 MB pamięci** (każdy `Reading` to obiekt z 11 opakowanymi `Double?` i 2 napisami, ~450 B
+zamiast ~60 B danych), wczytanie 0,4 s, przeliczenie prognoz + raportu dnia 0,2–0,4 s (telefon 3–5× wolniej).
+Zwykły limit pamięci aplikacji na Androidzie to ~256 MB → **po ~roku zbierania aplikacja zacznie się wywracać**
+(nowi użytkownicy zaczynają od zera, więc problem pojawi się ok. 10 miesięcy po instalacji).
+Do zrobienia przed tym terminem:
+1. **Zwarty zapis odczytów**: tablice zwykłych liczb (kolumnami, brak wartości = NaN) zamiast osobnego obiektu
+   na odczyt → ~6× mniej pamięci (~40 MB/rok); dostosować miejsca, które czytają `Reading`.
+2. **Rzadsze przeliczanie na Now**: prognozy i raport dnia co ~10 min zamiast co 30 s (bateria).
+
 ### Warto, ale MVP przetrwa bez tego
 - Tryb demo (opis przy Welcome Screen) — ułatwia decyzję „czy warto to stawiać”.
 - Zakładka Outside poza Polską: GIOŚ działa tylko w Polsce → za granicą jakość powietrza z samego Open-Meteo;
