@@ -87,6 +87,10 @@ import pl.mzych.dysonextended.data.Maintenance
 import pl.mzych.dysonextended.data.TankNotes
 import pl.mzych.dysonextended.data.fetchTankNotes
 import pl.mzych.dysonextended.data.predictMaintenance
+import java.time.LocalDate
+import pl.mzych.dysonextended.data.DayStats
+import pl.mzych.dysonextended.data.REPORT_ZONE
+import pl.mzych.dysonextended.data.buildDailyReport
 import pl.mzych.dysonextended.data.severitySeries
 import pl.mzych.dysonextended.data.History
 import pl.mzych.dysonextended.data.NowData
@@ -105,6 +109,9 @@ class NowModel(private val context: Context) {
         private set
     /** Filter / water / deep-clean predictions from the local history; null until the first sync. */
     var maintenance by mutableStateOf<Maintenance?>(null)
+        private set
+    /** Today's stats so far (Quick Tiles "Good today" / "Above limits"); null until the first sync. */
+    var today by mutableStateOf<DayStats?>(null)
         private set
     /** Overall severity over the last 6 h (hero card chart); empty until the history is loaded. */
     var severity by mutableStateOf<List<Double?>>(emptyList())
@@ -155,6 +162,9 @@ class NowModel(private val context: Context) {
                 historyVersion++
                 val notes = runCatching { fetchTankNotes() }.getOrDefault(TankNotes())
                 maintenance = withContext(Dispatchers.Default) { predictMaintenance(rows, notes) }
+                today = withContext(Dispatchers.Default) {
+                    buildDailyReport(rows, LocalDate.now(REPORT_ZONE), AppSettings.thresholds).current
+                }
             }
             refreshing = false
             delay(REFRESH_MS)

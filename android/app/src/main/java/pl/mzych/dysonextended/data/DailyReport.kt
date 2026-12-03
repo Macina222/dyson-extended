@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /*
  * Daily report: everything the Reports → Day screen shows, computed from the local history.
@@ -178,4 +179,10 @@ private fun cleanestHour(day: List<Reading>): Pair<Double, Long>? {
         }
     }
     return best
+}
+
+/** Minutes as "1 h 46 min" / "12 min" (Reports takeaways, Quick Tiles). */
+internal fun fmtMinutes(m: Double): String {
+    val total = m.roundToInt()
+    return if (total >= 60) "${total / 60} h ${total % 60} min" else "$total min"
 }

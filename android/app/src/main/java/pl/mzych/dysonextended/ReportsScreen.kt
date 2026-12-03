@@ -118,6 +118,7 @@ import pl.mzych.dysonextended.data.REPORT_ZONE
 import pl.mzych.dysonextended.data.TIERS
 import pl.mzych.dysonextended.data.Episode
 import pl.mzych.dysonextended.data.IJP_LEVELS
+import pl.mzych.dysonextended.data.fmtMinutes
 import pl.mzych.dysonextended.data.MonthlyReport
 import pl.mzych.dysonextended.data.ROUTINE_METRICS
 import pl.mzych.dysonextended.data.WeeklyReport
@@ -746,10 +747,6 @@ private fun fmtValue(key: String, v: Double): String = when (key) {
     else -> "%.0f".format(v)
 }
 
-private fun fmtMinutes(m: Double): String {
-    val total = m.roundToInt()
-    return if (total >= 60) "${total / 60} h ${total % 60} min" else "$total min"
-}
 
 // =================================================================================================
 // Weekly report
