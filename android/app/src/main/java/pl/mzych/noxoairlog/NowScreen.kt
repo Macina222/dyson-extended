@@ -147,7 +147,7 @@ class NowModel(private val context: Context) {
     suspend fun refreshForever() {
         while (true) {
             // No collector address yet (new install): nothing to fetch, check again shortly.
-            if (AppSettings.collectorUrl.isBlank()) {
+            if (!AppSettings.collectorSet) {
                 refreshing = false
                 delay(2_000)
                 continue

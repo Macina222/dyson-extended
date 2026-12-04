@@ -168,7 +168,7 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
    Notatki zapamiętane na telefonie (działa offline).
    Status przy każdym zdarzeniu: czerwona pigułka „● Ongoing · czas” z pulsującą kropką (wiersz podbarwiony),
    szara „Past · czas”, a „No new data”, gdy collector milczy > 10 min (nie wiadomo, czy skok trwa).
-2. ⏸ **4b: Dodawanie notatek z telefonu** (odłożone przez użytkownika) („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
+2. ⏸ **4b: Dodawanie notatek z telefonu** (odłożone przez użytkownika; wraca w 1.1 jako „Confirm suspicion / Something else”, patrz niżej) („Gotowanie”, „Dolałem wody”, …). Wymaga zapisu na collectorze (`POST /api/events`) i drogi do dashboardu. Syncthing działa tylko telefon → komputer, więc collector mógłby zapisywać notatki w `DysonData/` obok `env.csv`. Do przemyślenia przed startem.
 
 ## Droga do MVP (zapisane 3 grudnia 2026)
 
@@ -195,17 +195,21 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
    `termux-wake-lock`, bateria przez `termux-battery-status` — uogólnić (ścieżka z ustawień, bateria tylko
    na telefonie, autostart systemd / Task Scheduler / launchd). Szczegóły w „Onboarding” niżej.
 4. ✅ **Welcome Screen + onboarding** (3 grudnia 2026, projekt `docs/superpowers/specs/2026-12-03-onboarding-design.md`):
-   Welcome tylko przy świeżej instalacji (Set up / I already have a collector / Skip for now); przewodnik 7 kroków
+   Welcome tylko przy świeżej instalacji (What's inside / Try the demo / Get started / Skip for now; „I already have a collector” jest w kroku „Choose the collector”); przewodnik 7 kroków
    dopasowany do urządzenia (`data/Onboarding.kt`, `OnboardingScreen.kt`), w każdym „See instructions on GitHub”
    → `docs/collector-setup.md`; wejścia: ekran „Collector not set up”, ramka w Settings, karta Collector.
    `start.sh` działa z folderu repo i przez dowiązanie Termux:Boot. Na Welcome „What's inside”: 5 kart
-   przesuwanych (`LearnMoreScreen.kt`) z próbkami prawdziwych elementów aplikacji; na ostatniej wzmianka o demo.
-   Przycisk demo — później (zdanie na karcie 5 zamieni się w przycisk).
+   przesuwanych (`LearnMoreScreen.kt`) z próbkami prawdziwych elementów aplikacji; na ostatniej przycisk „Try the demo”.
    Krok 7 (opcjonalny) „Notifications”: `setup.py --notify` (też na końcu pierwszej konfiguracji) losuje prywatny
    temat ntfy, dopisuje go do `~/notify_config.json` i wysyła próbne powiadomienie; w przewodniku uczciwa uwaga,
    że powiadomienia idą przez publiczny ntfy.sh. Przewodnik ma teraz 8 kroków. Pierwotny opis: wybór urządzenia, wymagania, konfiguracja collectora,
    rezerwacja IP oczyszczacza, test połączenia.
-5. **Pierwsze wydanie** (opis niżej): podpisany APK, numer wersji (dziś `versionName 1.0` / `versionCode 1`),
+5. ✅ **Tryb demo** (zrobione 4 grudnia 2026; decyzja użytkownika: przed wydaniem 1.0) — projekt
+   `docs/superpowers/specs/2026-12-04-demo-mode-design.md`, plan `docs/superpowers/plans/2026-12-04-demo-mode.md`:
+   14 dni (6 prawdziwych z `~/Dyson/env.csv` + 8 zrobionych z nich), pasek DEMO MODE, wyjście bez śladu.
+   Dane: `tools/make_demo_data.py` → `android/app/src/main/assets/demo/`; w aplikacji `data/Demo.kt`, `DemoBanner.kt`.
+   Wejścia „Try the demo”: Welcome, „Collector not set up”, karta 5 „What's inside”.
+6. **Pierwsze wydanie** (opis niżej): podpisany APK, numer wersji (dziś `versionName 1.0` / `versionCode 1`),
    GitHub Release, README z instrukcją instalacji — z prowadzeniem klik po kliku.
 
 ### ⚠️ WAŻNE w wersji 1.1 — historia w pamięci (zmierzone 3 grudnia 2026)
@@ -218,9 +222,12 @@ Do zrobienia przed tym terminem:
 1. **Zwarty zapis odczytów**: tablice zwykłych liczb (kolumnami, brak wartości = NaN) zamiast osobnego obiektu
    na odczyt → ~6× mniej pamięci (~40 MB/rok); dostosować miejsca, które czytają `Reading`.
 2. **Rzadsze przeliczanie na Now**: prognozy i raport dnia co ~10 min zamiast co 30 s (bateria).
+3. **Własne notatki na telefonie przy skokach** (decyzja użytkownika 4 grudnia 2026): przy każdym skoku w Charts
+   przyciski **„Confirm suspicion”** (potwierdzam podejrzaną przyczynę) i **„Something else”** (wybór innej przyczyny
+   / własna notatka). To nowa wersja odłożonego 4b: notatki muszą trafić na collector (`POST /api/events`), żeby
+   przewidywania i inne urządzenia je widziały.
 
 ### Warto, ale MVP przetrwa bez tego
-- Tryb demo (opis przy Welcome Screen) — ułatwia decyzję „czy warto to stawiać”.
 - Zakładka Outside poza Polską: GIOŚ działa tylko w Polsce → za granicą jakość powietrza z samego Open-Meteo;
   na start wystarczy uczciwy komunikat.
 - `minSdk 34` (tylko Android 14+) — obniżenie poszerzy grono, ale wymaga testów.
@@ -243,8 +250,7 @@ w About jest w porządku”). Do zrobienia: adaptive icon (`res/drawable/ic_laun
 tło w kolorze motywu) + wersja monochromatyczna dla ikon tematycznych Androida 13+ (`<monochrome>`).
 
 ### Welcome Screen + tryb demo (przed onboardingiem)
-⏸ **Tryb demo odłożony przez użytkownika (3 grudnia 2026)** — Welcome Screen jest gotowy (patrz Droga do MVP, pkt 4);
-karta 5 w „What's inside” nadal mówi „demo coming soon”.
+✅ **Tryb demo zrobiony 4 grudnia 2026** (patrz Droga do MVP, pkt 5). Opis poniżej to pierwotny pomysł.
 Pierwsze uruchomienie zaczyna się od ekranu powitalnego: co robi aplikacja (kilka zdań + obrazki/ikony),
 a pod spodem dwa wybory:
 - **„Set up”** → onboarding (niżej),

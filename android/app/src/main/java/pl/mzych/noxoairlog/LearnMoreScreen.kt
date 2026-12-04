@@ -41,6 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +81,7 @@ fun LearnMoreScreen(
     modifier: Modifier = Modifier,
     collectorSet: Boolean = false,
     onClose: () -> Unit = onSetUp,
+    onTryDemo: (() -> Unit)? = null,   // null = no demo button (a collector or the demo is already on)
 ) {
     val finish = if (collectorSet) onClose else onSetUp
     val pager = rememberPagerState { CARDS }
@@ -112,7 +114,7 @@ fun LearnMoreScreen(
                     else -> FeatureCard(Icons.Rounded.AutoAwesome, "Made for your phone, your way",
                         "Material 3 Expressive with colours from your wallpaper and a dark theme. Your own alert " +
                             "limits (with WHO guidance), your own Quick tiles. The collector runs on an old phone, " +
-                            "a Raspberry Pi or a computer.") { YourWayVisual(finish, if (collectorSet) "Done" else "Set up") }
+                            "a Raspberry Pi or a computer.") { YourWayVisual(finish, if (collectorSet) "Done" else "Set up", onTryDemo) }
                 }
             }
             Row(
@@ -277,7 +279,7 @@ private fun Arrow() {
 }
 
 @Composable
-private fun YourWayVisual(onFinish: () -> Unit, finishLabel: String) {
+private fun YourWayVisual(onFinish: () -> Unit, finishLabel: String, onTryDemo: (() -> Unit)?) {
     SampleFrame {
         Text("Theme", style = MaterialTheme.typography.titleSmall)
         // The real setting: tap to see the whole app switch (also kept, like in Settings → General).
@@ -300,10 +302,13 @@ private fun YourWayVisual(onFinish: () -> Unit, finishLabel: String) {
     }
     Spacer(Modifier.height(4.dp))
     Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(finishLabel) }
-    Text(
-        "Not convinced yet? A demo with sample data is coming soon.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-    )
+    if (onTryDemo != null) {
+        Text(
+            "Not convinced yet? Look around with two weeks of sample data from a real purifier.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        )
+        OutlinedButton(onClick = onTryDemo, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Try the demo") }
+    }
 }

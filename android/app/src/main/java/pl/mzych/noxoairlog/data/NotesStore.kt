@@ -19,6 +19,7 @@ object NotesStore {
 
     /** Fetches the notes and saves them; when that fails, returns the saved copy. */
     suspend fun refresh(context: Context): List<UserNote> {
+        if (AppSettings.demoMode) return fetchUserNotes()   // demo notes are never saved
         val notes = try {
             fetchUserNotes()
         } catch (e: CancellationException) {
@@ -38,7 +39,7 @@ object NotesStore {
     }
 
     /** The saved copy; missing or unreadable → no notes. */
-    suspend fun cached(context: Context): List<UserNote> = withContext(Dispatchers.IO) {
+    suspend fun cached(context: Context): List<UserNote> = if (AppSettings.demoMode) fetchUserNotes() else withContext(Dispatchers.IO) {
         runCatching {
             val arr = JSONArray(file(context).readText())
             List(arr.length()) { arr.getJSONObject(it) }.map { UserNote(it.getLong("t"), it.optString("type")) }

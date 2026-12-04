@@ -65,10 +65,14 @@ object HistoryStore {
     private fun file(context: Context) = File(context.filesDir, FILE_NAME)
 
     /** All stored readings, oldest first (loaded from disk once, then kept in memory). */
-    suspend fun readings(context: Context): List<Reading> = mutex.withLock { loadLocked(context).toList() }
+    suspend fun readings(context: Context): List<Reading> =
+        if (AppSettings.demoMode) withContext(Dispatchers.IO) { Demo.readings() }
+        else mutex.withLock { loadLocked(context).toList() }
 
     /** Download everything newer than what we have. [onProgress] gets the running count of new rows. */
-    suspend fun sync(context: Context, onProgress: (Int) -> Unit = {}): SyncResult = mutex.withLock {
+    suspend fun sync(context: Context, onProgress: (Int) -> Unit = {}): SyncResult = if (AppSettings.demoMode) {
+        SyncResult(added = 0, total = readings(context).size)   // the demo never downloads
+    } else mutex.withLock {
         val list = loadLocked(context)
         var since = list.lastOrNull()?.t ?: 0L
         var added = 0
@@ -93,9 +97,12 @@ object HistoryStore {
     }
 
     /** Settings → "Re-download history": forget the local copy; the next sync fetches everything. */
-    suspend fun clear(context: Context) = mutex.withLock {
-        withContext(Dispatchers.IO) { file(context).delete() }
-        cache = mutableListOf()
+    suspend fun clear(context: Context) {
+        if (AppSettings.demoMode) return   // never touch the real copy from the demo
+        mutex.withLock {
+            withContext(Dispatchers.IO) { file(context).delete() }
+            cache = mutableListOf()
+        }
     }
 
     private suspend fun loadLocked(context: Context): MutableList<Reading> {
@@ -118,7 +125,7 @@ object HistoryStore {
             if (powerOn) 1 else 0, wacd, hflr, cltr, wath, cdrr, clsc)
             .joinToString(",") { it?.toString() ?: "" } + "\n"
 
-    private fun parseCsvLine(line: String): Reading? {
+    internal fun parseCsvLine(line: String): Reading? {
         val p = line.split(',')
         if (p.size < 16) return null
         fun d(i: Int) = p[i].toDoubleOrNull()

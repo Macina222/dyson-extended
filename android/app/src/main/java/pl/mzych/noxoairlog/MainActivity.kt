@@ -52,6 +52,7 @@ import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import pl.mzych.noxoairlog.data.AppSettings
+import pl.mzych.noxoairlog.data.Demo
 import pl.mzych.noxoairlog.data.guideSteps
 import pl.mzych.noxoairlog.data.showWelcome
 import pl.mzych.noxoairlog.data.StepId
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppSettings.init(applicationContext)   // load saved settings before the first screen draws
+        Demo.init(applicationContext)
         setContent {
             val dark = when (AppSettings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -102,23 +104,34 @@ fun DysonApp() {
     var learnMoreOpen by rememberSaveable { mutableStateOf(false) }
     // "About the data", opened from Settings → About.
     var dataGuideOpen by rememberSaveable { mutableStateOf(false) }
+    // Demo mode: sample data instead of a collector; Exit goes back to how the app was before.
+    val startDemo = {
+        Demo.start()
+        learnMoreOpen = false
+        nowModel.retry()
+    }
+    val exitDemo = {
+        Demo.stop()
+        settingsOpen = false
+        nowModel.retry()
+    }
     // Collector setup guide: over everything, opened from Welcome, "Collector not set up" or Settings.
     var guideOpen by rememberSaveable { mutableStateOf(false) }
     var guideStep by rememberSaveable { mutableIntStateOf(0) }
-    // Opened via "I already have a collector": back from the last step goes straight back to Welcome.
-    var guideJumped by rememberSaveable { mutableStateOf(false) }
+    // "I already have a collector" (on the Choose step) jumps to the last step; back returns to this step.
+    var guideJumpedFrom by rememberSaveable { mutableIntStateOf(-1) }
     // Opened for one skipped step from a Settings reminder: Next or back closes it again.
     var guideSingle by rememberSaveable { mutableStateOf(false) }
     var guideBack by remember { mutableStateOf(BackPreview()) }
-    val openGuide = { jumpToEnd: Boolean ->
-        guideJumped = jumpToEnd
+    val openGuide = {
+        guideJumpedFrom = -1
         guideSingle = false
-        guideStep = if (jumpToEnd) guideSteps(AppSettings.onboardingDevice).lastIndex else 0
+        guideStep = 0
         guideBack = BackPreview()
         guideOpen = true
     }
     val openGuideStep = { id: StepId ->
-        guideJumped = false
+        guideJumpedFrom = -1
         guideSingle = true
         guideStep = guideSteps(AppSettings.onboardingDevice).indexOfFirst { it.id == id }.coerceAtLeast(0)
         guideBack = BackPreview()
@@ -127,8 +140,11 @@ fun DysonApp() {
     // The beta notice shows once per app start until "Don't show again" is ticked.
     var betaNoticeClosed by rememberSaveable { mutableStateOf(false) }
     fun guideStepBack() {
-        if (guideSingle || guideStep == 0 || (guideJumped && guideStep == guideSteps(AppSettings.onboardingDevice).lastIndex)) guideOpen = false
-        else guideStep--
+        if (guideSingle || guideStep == 0) guideOpen = false
+        else if (guideJumpedFrom >= 0 && guideStep == guideSteps(AppSettings.onboardingDevice).lastIndex) {
+            guideStep = guideJumpedFrom
+            guideJumpedFrom = -1
+        } else guideStep--
     }
     // Quick Tiles editor: a full page over the tabs (and over Settings when opened from there).
     var tilesEditorOpen by rememberSaveable { mutableStateOf(false) }
@@ -199,19 +215,21 @@ fun DysonApp() {
             nowModel = nowModel,
             tipsModel = tipsModel,
             onEditTiles = openTilesEditor,
-            onOpenGuide = { openGuide(false) },
+            onOpenGuide = openGuide,
+            onTryDemo = startDemo,
+            onExitDemo = exitDemo,
             modifier = Modifier.predictiveBack(tabBack, strength = 0.5f),
         )
         // First run (fresh install): Welcome over the tabs until Skip or a finished setup.
-        if (showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen)) {
+        if (showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen || AppSettings.demoMode)) {
             WelcomeScreen(
                 onLearnMore = { learnMoreOpen = true },
-                onSetUp = { openGuide(false) },
-                onHaveCollector = { openGuide(true) },
+                onSetUp = openGuide,
+                onTryDemo = startDemo,
                 onSkip = AppSettings::markOnboardingSeen,
             )
         }
-        if (!showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen) && !guideOpen && !learnMoreOpen &&
+        if (!showWelcome(AppSettings.collectorUrl, AppSettings.onboardingSeen || AppSettings.demoMode) && !guideOpen && !learnMoreOpen &&
             !AppSettings.betaNoticeHidden && !betaNoticeClosed
         ) {
             BetaNoticeDialog(onClose = { dontShowAgain ->
@@ -228,10 +246,11 @@ fun DysonApp() {
                 nowModel = nowModel,
                 onBack = { settingsOpen = false },
                 onEditQuickTiles = openTilesEditor,
-                onOpenGuide = { openGuide(false) },
+                onOpenGuide = openGuide,
                 onOpenGuideStep = openGuideStep,
                 onOpenWhatsInside = { learnMoreOpen = true },
                 onOpenDataGuide = { dataGuideOpen = true },
+                onExitDemo = exitDemo,
                 modifier = Modifier.predictiveBack(settingsBack),
             )
         }
@@ -262,9 +281,10 @@ fun DysonApp() {
             LearnMoreScreen(
                 onSetUp = {
                     learnMoreOpen = false
-                    openGuide(false)
+                    openGuide()
                 },
                 collectorSet = AppSettings.collectorUrl.isNotBlank(),
+                onTryDemo = if (AppSettings.collectorSet) null else startDemo,
                 onClose = { learnMoreOpen = false },
             )
         }
@@ -276,6 +296,10 @@ fun DysonApp() {
             GuideScreen(
                 step = guideStep,
                 onStep = { if (guideSingle) guideOpen = false else guideStep = it },
+                onHaveCollector = {
+                    guideJumpedFrom = guideStep
+                    guideStep = guideSteps(AppSettings.onboardingDevice).lastIndex
+                },
                 onBack = ::guideStepBack,
                 onClose = { guideOpen = false },
                 onFinished = {
@@ -317,6 +341,8 @@ private fun MainTabs(
     tipsModel: TipsModel,
     onEditTiles: () -> Unit,
     onOpenGuide: () -> Unit,
+    onTryDemo: () -> Unit,
+    onExitDemo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -328,7 +354,9 @@ private fun MainTabs(
     // The pill floats over the content (no bar slot with its own background): screens scroll
     // underneath it and end with BottomBarSpacer() so their last card can be scrolled above it.
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
-        Box(Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
+        Column(Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
+        if (AppSettings.demoMode) DemoBanner(onExitDemo)
+        Box(Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pager,
                 // Keep the neighbouring tabs ready, so a swipe shows them at once.
@@ -337,8 +365,8 @@ private fun MainTabs(
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 // Without a collector address only Outside (public weather / air data) can show anything.
-                if (AppSettings.collectorUrl.isBlank() && AppTab.entries[page] != AppTab.OUTSIDE) {
-                    CollectorNotSetUp(onOpenGuide = onOpenGuide, onOpenSettings = onOpenSettings)
+                if (!AppSettings.collectorSet && AppTab.entries[page] != AppTab.OUTSIDE) {
+                    CollectorNotSetUp(onOpenGuide = onOpenGuide, onOpenSettings = onOpenSettings, onTryDemo = onTryDemo)
                     return@HorizontalPager
                 }
                 when (AppTab.entries[page]) {
@@ -389,6 +417,7 @@ private fun MainTabs(
                     .navigationBarsPadding()
                     .padding(bottom = 12.dp),
             )
+        }
         }
     }
 }

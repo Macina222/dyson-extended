@@ -25,6 +25,7 @@ The old desktop Streamlit dashboard lives in [`legacy/`](legacy/README.md) and i
 - Material 3 Expressive, swipe between tabs, predictive back, works offline from its local copy.
 
 The app reads the collector's REST API (`collector/api.py`) over Tailscale. Build it from `android/` in Android Studio; on first launch it guides you through setting up the collector ([docs/collector-setup.md](docs/collector-setup.md)).
+No purifier or collector yet? Tap **Try the demo** on the first screen: every tab runs on two weeks of sample data from a real purifier, with a DEMO MODE bar and an Exit button that leaves no trace.
 
 ## Architecture
 

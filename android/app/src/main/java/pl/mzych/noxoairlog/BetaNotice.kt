@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 // Draft text: replace with your own words.
 private const val BETA_TEXT =
     "Noxo AirLog is a hobby project made by one person, with help from Claude (the AI). " +
-        "It's still in beta, so some things may be wrong or break. Expect bugs.\n\n" +
+        "It's still an early release, so some things may be wrong or break. Expect bugs.\n\n" +
         "Your feedback helps a lot: if something looks off or you have an idea, please tell me — " +
         "and feel free to share the app with others who have this purifier. (or maybe they don't have one, but they want to share their thoughts, I'm cooking the demo version as of now!)\n\n" +
         "If Uni and my crazy life allows me to do so, I'll expand the app to support more devices and add more features. " +
@@ -46,7 +46,7 @@ fun BetaNoticeDialog(onClose: (dontShowAgain: Boolean) -> Unit) {
     AlertDialog(
         onDismissRequest = { onClose(dontShow) },
         icon = { Icon(Icons.Rounded.Science, contentDescription = null) },
-        title = { Text("Beta version — Notice from Author") },
+        title = { Text("Early Release — Notice from Author") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(BETA_TEXT, style = MaterialTheme.typography.bodyMedium)

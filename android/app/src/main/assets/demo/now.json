@@ -1,0 +1,96 @@
+{
+ "timestamp": 0,
+ "timestamp_display": "04 Dec 2026, 14:27",
+ "age_seconds": 0,
+ "aqi": {
+  "tier": "Moderate",
+  "color": "#EAB308",
+  "dominant_key": "voc",
+  "dominant_label": "VOC (LZO)",
+  "dominant_value": 4.3,
+  "dominant_unit": "index"
+ },
+ "pollutants": {
+  "pm25": {
+   "label": "PM2.5",
+   "value": 19.0,
+   "unit": "µg/m³",
+   "tier": "Good",
+   "color": "#22C55E",
+   "good_below": 36.0
+  },
+  "pm10": {
+   "label": "PM10",
+   "value": 19.0,
+   "unit": "µg/m³",
+   "tier": "Good",
+   "color": "#22C55E",
+   "good_below": 51.0
+  },
+  "voc": {
+   "label": "VOC (LZO)",
+   "value": 4.3,
+   "unit": "index",
+   "tier": "Moderate",
+   "color": "#EAB308",
+   "good_below": 4.0
+  },
+  "nox": {
+   "label": "NO2",
+   "value": 0.6,
+   "unit": "index",
+   "tier": "Good",
+   "color": "#22C55E",
+   "good_below": 4.0
+  },
+  "hcho": {
+   "label": "HCHO",
+   "value": 0.02,
+   "unit": "mg/m³",
+   "tier": "Good",
+   "color": "#22C55E",
+   "good_below": 0.098
+  }
+ },
+ "climate": {
+  "temp_c": 21.65,
+  "humidity_pct": 52.0,
+  "optimal_humidity_range": [
+   38.8,
+   54.2
+  ],
+  "temp_comfort_range": [
+   19.0,
+   24.0
+  ],
+  "target_humidity_pct": 45.0
+ },
+ "state": {
+  "power": "ON",
+  "fan_speed": "AUTO",
+  "auto_mode": "ON",
+  "night_mode": false,
+  "night_mode_raw": "OFF",
+  "humidifier_enabled": true,
+  "mist_active": false,
+  "auto_humidity": true,
+  "water_tank_ok": true,
+  "water_alert_code": "NONE",
+  "filter_life_pct": 8.0,
+  "deep_clean_hours_left": 159.0,
+  "deep_clean_cycle_hours": 1350.0,
+  "deep_clean_active": false,
+  "deep_clean_minutes_left": 60,
+  "deep_clean_stage": "CLNO",
+  "mist_duty_24h_pct": 7.4,
+  "airflow": "back",
+  "oscillation": "breeze"
+ },
+ "collector": {
+  "battery_pct": 86,
+  "plugged": true,
+  "plugged_raw": "AC",
+  "status": "CHARGING",
+  "temperature_c": 27.0
+ }
+}

@@ -21,7 +21,10 @@ enum class CheckStatus { OK, WARN, FAIL, SKIP }
 
 data class CheckResult(val name: String, val status: CheckStatus, val detail: String, val fix: String? = null)
 
-suspend fun runDiagnose(context: Context): List<CheckResult> = withContext(Dispatchers.IO) {
+suspend fun runDiagnose(context: Context): List<CheckResult> = if (AppSettings.demoMode) {
+    listOf(CheckResult("Demo mode", CheckStatus.SKIP, "Sample data from a real purifier — no collector is connected",
+        "Exit the demo and set up a collector to check your own."))
+} else withContext(Dispatchers.IO) {
     val results = mutableListOf<CheckResult>()
     results += checkVpn(context)
     val (api, payload) = checkCollectorApi()

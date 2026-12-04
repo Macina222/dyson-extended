@@ -64,8 +64,10 @@ data class DeviceState(
 /** Recent history per metric key ("pm25", "temp_c", …), oldest first. Nulls are gaps. */
 typealias History = Map<String, List<Double?>>
 
-private fun getJson(path: String, baseUrl: String = AppSettings.collectorUrl): JSONObject {
-    val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection
+/** [baseUrl] null = the saved collector, or the demo's sample data in demo mode. */
+private fun getJson(path: String, baseUrl: String? = null): JSONObject {
+    if (baseUrl == null && AppSettings.demoMode) return Demo.json(path)
+    val connection = URL("${baseUrl ?: AppSettings.collectorUrl}$path").openConnection() as HttpURLConnection
     connection.connectTimeout = 5_000
     connection.readTimeout = 8_000
     try {

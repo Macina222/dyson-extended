@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +27,7 @@ import androidx.compose.ui.unit.dp
 
 /** Shown instead of the collector-based tabs until a collector address is saved: opens the setup guide. */
 @Composable
-fun CollectorNotSetUp(onOpenGuide: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
+fun CollectorNotSetUp(onOpenGuide: () -> Unit, onOpenSettings: () -> Unit, onTryDemo: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -50,6 +52,10 @@ fun CollectorNotSetUp(onOpenGuide: () -> Unit, onOpenSettings: () -> Unit, modif
         OutlinedButton(onClick = onOpenSettings) {
             Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
             Text("Enter address in Settings", modifier = Modifier.padding(start = 8.dp))
+        }
+        TextButton(onClick = onTryDemo) {
+            Icon(Icons.Rounded.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text("Try the demo", modifier = Modifier.padding(start = 8.dp))
         }
         Text("The Outside tab already works without it.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -132,11 +132,13 @@ fun SettingsScreen(
     onOpenGuideStep: (StepId) -> Unit,
     onOpenWhatsInside: () -> Unit,
     onOpenDataGuide: () -> Unit,
+    onExitDemo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
     Surface(modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
+            if (AppSettings.demoMode) DemoBanner(onExitDemo)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -171,7 +173,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(16.dp))
                     return@Column
                 }
-                if (AppSettings.collectorUrl.isBlank()) {
+                if (!AppSettings.collectorSet) {
                     ReminderCard(Icons.Rounded.Router, "Collector not set up",
                         "Enter your collector's address to see your purifier's data.",
                         "Set up collector", onOpenGuide,

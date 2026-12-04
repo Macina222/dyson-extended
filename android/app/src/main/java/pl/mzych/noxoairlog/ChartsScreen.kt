@@ -167,7 +167,7 @@ fun ChartsScreen(modifier: Modifier = Modifier, scroll: ScrollState = rememberSc
     }
 
     // Show what's stored right away, then fetch what's new — and keep doing that every 2 minutes.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(AppSettings.demoMode) {   // demo on / off swaps the data
         readings = HistoryStore.readings(context)
         notes = NotesStore.cached(context)
         while (true) {

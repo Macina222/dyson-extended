@@ -179,7 +179,7 @@ fun ReportsScreen(nowModel: NowModel, modifier: Modifier = Modifier, scroll: Scr
     var classScale by rememberSaveable { mutableStateOf(ClassScale.DYSON) }
 
     // Recompute when the period changes, after every history sync, or when the alert limits change.
-    LaunchedEffect(period, dayEpoch, weekEpoch, monthIndex, nowModel.historyVersion, AppSettings.thresholds) {
+    LaunchedEffect(period, dayEpoch, weekEpoch, monthIndex, nowModel.historyVersion, AppSettings.thresholds, AppSettings.demoMode) {
         val rows = HistoryStore.readings(context)
         first = firstDay(rows)
         withContext(Dispatchers.Default) {

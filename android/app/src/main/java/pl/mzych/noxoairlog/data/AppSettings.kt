@@ -56,7 +56,7 @@ object AppSettings {
         private set
     var humBand by mutableStateOf(DEFAULT_HUM_BAND)
         private set
-    /** true once the Welcome Screen was answered (Set up / I already have a collector / Skip). */
+    /** true once the Welcome Screen was answered (Get started / Skip, or the guide finished). */
     var onboardingSeen by mutableStateOf(false)
         private set
     /** Collector device chosen in the setup guide; null = not chosen yet. */
@@ -74,6 +74,11 @@ object AppSettings {
     /** false = the whole Quick Tiles section is hidden on Now. */
     var quickTilesVisible by mutableStateOf(true)
         private set
+    /** Demo mode: sample data instead of a collector (data/Demo.kt). */
+    var demoMode by mutableStateOf(false)
+        private set
+    /** A collector is set up, or the demo stands in for one: the data tabs can show something. */
+    val collectorSet: Boolean get() = collectorUrl.isNotBlank() || demoMode
     /** Bumped by [resetToDefaults], so text fields know to show the default values again. */
     var resetCount by mutableStateOf(0)
         private set
@@ -103,6 +108,13 @@ object AppSettings {
         betaNoticeHidden = prefs.getBoolean("beta_notice_hidden", false)
         quickTiles = parseQuickTiles(prefs.getString("quick_tiles", null))
         quickTilesVisible = prefs.getBoolean("quick_tiles_visible", true)
+        demoMode = prefs.getBoolean("demo_mode", false)
+    }
+
+    /** Use [Demo.start] / [Demo.stop]. */
+    fun updateDemoMode(on: Boolean) {
+        demoMode = on
+        prefs.edit().putBoolean("demo_mode", on).apply()
     }
 
     fun updateThemeMode(mode: ThemeMode) {
@@ -140,6 +152,7 @@ object AppSettings {
     fun updateCollectorUrl(url: String) {
         collectorUrl = normalizeCollectorUrl(url)
         prefs.edit().putString("collector_url", collectorUrl).apply()
+        if (collectorUrl.isNotBlank() && demoMode) Demo.stop()   // a real collector ends the demo
     }
 
     fun updateRoomVolume(m3: Double) {

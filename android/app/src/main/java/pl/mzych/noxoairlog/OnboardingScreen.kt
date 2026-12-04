@@ -31,6 +31,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
@@ -101,12 +104,12 @@ private val OK_GREEN = Color(0xFF22C55E)
 // Welcome
 // =================================================================================================
 
-/** First-run screen (fresh install only): what the app does, then Set up / I already have a collector / Skip. */
+/** First-run screen (fresh install only): what the app does, then What's inside / Try the demo / Get started / Skip. */
 @Composable
 fun WelcomeScreen(
     onLearnMore: () -> Unit,
     onSetUp: () -> Unit,
-    onHaveCollector: () -> Unit,
+    onTryDemo: () -> Unit,
     onSkip: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -138,14 +141,24 @@ fun WelcomeScreen(
                 Feature(Icons.Rounded.Shield, "Your data stays home — no Noxo AirLog server")
             }
             Spacer(Modifier.height(16.dp))
-            FilledTonalButton(onClick = onLearnMore, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("What's inside") }
-            Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Set up") }
-            OutlinedButton(onClick = onHaveCollector, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                Text("I already have a collector")
+            FilledTonalButton(onClick = onLearnMore, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                ButtonIcon(Icons.Rounded.Search, "What's inside")
+            }
+            FilledTonalButton(onClick = onTryDemo, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                ButtonIcon(Icons.Rounded.Science, "Try the demo")
+            }
+            Button(onClick = onSetUp, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                ButtonIcon(Icons.Rounded.AutoAwesome, "Get started")
             }
             TextButton(onClick = onSkip) { Text("Skip for now") }
         }
     }
+}
+
+@Composable
+private fun ButtonIcon(icon: ImageVector, text: String) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+    Text(text, modifier = Modifier.padding(start = 8.dp))
 }
 
 @Composable
@@ -176,6 +189,7 @@ fun GuideScreen(
     onBack: () -> Unit,
     onClose: () -> Unit,
     onFinished: () -> Unit,
+    onHaveCollector: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val device = AppSettings.onboardingDevice
@@ -205,7 +219,7 @@ fun GuideScreen(
                 label = "step",
                 modifier = Modifier.weight(1f),
             ) { i ->
-                StepContent(steps[i], onFinished = onFinished)
+                StepContent(steps[i], onFinished = onFinished, onHaveCollector = onHaveCollector)
             }
             if (s.optional) {
                 TextButton(onClick = {
@@ -238,7 +252,7 @@ fun GuideScreen(
 }
 
 @Composable
-private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
+private fun StepContent(s: GuideStep, onFinished: () -> Unit, onHaveCollector: () -> Unit) {
     val uri = LocalUriHandler.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
@@ -260,7 +274,14 @@ private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
         Text(s.body, style = MaterialTheme.typography.bodyLarge)
 
         if (s.id == StepId.SUPPORTED) SupportedList()
-        if (s.id == StepId.DEVICE) DeviceChoice()
+        if (s.id == StepId.DEVICE) {
+            DeviceChoice()
+            // Already running one: straight to entering its address (the last step).
+            OutlinedButton(onClick = onHaveCollector, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text("I already have a collector", modifier = Modifier.padding(start = 8.dp))
+            }
+        }
         if (s.id == StepId.HOME_LOCATION) HomeLocationPicker()
         if (s.commands.isNotEmpty()) {
             SelectionContainer {
