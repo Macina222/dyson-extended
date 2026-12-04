@@ -133,8 +133,8 @@ object HistoryStore {
             t = p[0].toLongOrNull() ?: return null,
             pm25 = d(1), pm10 = d(2), voc = d(3), nox = d(4), hcho = d(5),
             tempC = d(6), humidityPct = d(7), misting = p[8] == "1",
-            powerOn = p[9] == "1", wacd = p[10], hflr = d(11), cltr = d(12), wath = d(13), cdrr = d(14),
-            clsc = p[15],
+            powerOn = p[9] == "1", wacd = p[10].intern(), hflr = d(11), cltr = d(12), wath = d(13), cdrr = d(14),
+            clsc = p[15].intern(),  // a handful of distinct codes: share one copy across ~500k rows
         )
     }
 
@@ -153,9 +153,9 @@ object HistoryStore {
             tempC = d("temp_c"), humidityPct = d("humidity_pct"),
             misting = s("msta").equals("HUMD", true),
             powerOn = s("fpwr").equals("ON", true),
-            wacd = s("wacd").uppercase(),
+            wacd = s("wacd").uppercase().intern(),
             hflr = d("hflr"), cltr = d("cltr"), wath = d("wath"), cdrr = d("cdrr"),
-            clsc = s("clsc"),
+            clsc = s("clsc").intern(),
         )
     }
 

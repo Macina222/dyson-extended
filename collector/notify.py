@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from api import TZ, load_rows, read_battery  # noqa: E402  (same directory on the phone)
+from api import load_rows, read_battery  # noqa: E402  (same directory on the phone)
 
 HOME = Path.home()
 CONFIG_FILE = HOME / "notify_config.json"
@@ -139,7 +139,7 @@ def _get_json(url: str, timeout: float = 10, headers: dict | None = None):
 
 
 def gios_latest_pm25(sensor_ids: list[int]) -> float | None:
-    now = datetime.now(TZ)
+    now = datetime.now().astimezone()
     for sid in sensor_ids:
         try:
             payload = _get_json(f"{GIOS_API}/data/getData/{sid}?size=12", timeout=20, headers={"Accept": "application/ld+json"})
@@ -170,7 +170,7 @@ def fetch_forecast(cfg: dict) -> list[dict] | None:
     if _fc_cache["key"] == key and time.monotonic() - _fc_cache["at"] < FORECAST_TTL_S:
         return _fc_cache["data"]
 
-    base = f"latitude={lat}&longitude={lon}&forecast_hours={FORECAST_HOURS + 1}&timezone=Europe%2FWarsaw"
+    base = f"latitude={lat}&longitude={lon}&forecast_hours={FORECAST_HOURS + 1}&timeformat=unixtime"
     wx = _get_json(
         "https://api.open-meteo.com/v1/forecast?"
         f"{base}&hourly=weather_code,wind_gusts_10m,precipitation_probability,precipitation"
@@ -184,7 +184,7 @@ def fetch_forecast(cfg: dict) -> list[dict] | None:
     hours = []
     for i, t in enumerate(wx.get("time", [])):
         hours.append({
-            "ts": datetime.fromisoformat(t).replace(tzinfo=TZ),
+            "ts": datetime.fromtimestamp(t).astimezone(),
             "code": (wx.get("weather_code") or [None])[i],
             "gust": (wx.get("wind_gusts_10m") or [None])[i],
             "pprob": (wx.get("precipitation_probability") or [None])[i] or 0,
@@ -462,7 +462,7 @@ def evaluate(cfg: dict, state: dict, now: datetime) -> list[tuple[str, dict]]:
 
 
 def run_once(cfg: dict, dry_run: bool = False) -> list[str]:
-    now = datetime.now(TZ)
+    now = datetime.now().astimezone()
     state = load_json(STATE_FILE, {})
     quiet = in_quiet_hours(cfg, now)
     log = []
@@ -511,7 +511,7 @@ def main() -> None:
     cfg = load_config()
 
     if args.test:
-        send(cfg, "Dyson notifications work", f"Test from the collector at {datetime.now(TZ):%H:%M}.", 3, ["tada"])
+        send(cfg, "Dyson notifications work", f"Test from the collector at {datetime.now().astimezone():%H:%M}.", 3, ["tada"])
         print("test notification sent")
         return
     if args.once or args.dry_run:
@@ -524,9 +524,9 @@ def main() -> None:
         cfg = load_config()  # pick up pushed config without a restart
         try:
             for line in run_once(cfg):
-                print(f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S} {line}", flush=True)
+                print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M:%S} {line}", flush=True)
         except Exception as exc:
-            print(f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S} error: {exc}", flush=True)
+            print(f"{datetime.now().astimezone():%Y-%m-%d %H:%M:%S} error: {exc}", flush=True)
         time.sleep(max(30, int(cfg.get("interval_s", 120))))
 
 

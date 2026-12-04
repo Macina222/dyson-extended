@@ -4,7 +4,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.TextStyle
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
@@ -50,7 +49,6 @@ data class Maintenance(
 
 private const val RATED_FILTER_HOURS = 4380.0              // DYSON_RATED_FILTER_HOURS
 private val IDLE_CLSC_CODES = setOf("", "NONE", "OFF", "CLNO", "CLCM", "INV", "NAN")
-private val ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
 private val DATE = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
 private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val DAY_TIME = DateTimeFormatter.ofPattern("dd MMM, HH:mm", Locale.ENGLISH)
@@ -103,7 +101,7 @@ internal fun roughWhen(today: LocalDate, est: ZonedDateTime): String {
     }
 }
 
-private fun fmtDate(epochSec: Long): String = DATE.format(Instant.ofEpochSecond(epochSec).atZone(ZONE))
+private fun fmtDate(epochSec: Long): String = DATE.format(Instant.ofEpochSecond(epochSec).atZone(REPORT_ZONE))
 private fun f0(v: Double) = "%.0f".format(v)
 private fun f1(v: Double) = "%.1f".format(v)
 private fun f2(v: Double) = "%.2f".format(v)
@@ -207,7 +205,7 @@ private fun predictDeepClean(rows: List<Reading>): MaintenanceInfo {
 
     if (isActive) {
         val remMin = if (cdrrMin != null && cdrrMin in 0..60) cdrrMin else 60
-        val finish = TIME.format(Instant.ofEpochSecond(lastRow.t + remMin * 60L).atZone(ZONE))
+        val finish = TIME.format(Instant.ofEpochSecond(lastRow.t + remMin * 60L).atZone(REPORT_ZONE))
         val stage = if (clscUp !in IDLE_CLSC_CODES) clscRaw else "Descaling"
         val cycleNote = if (allCltr.isNotEmpty()) " · ${rows[allCltr.last()].cltr!!.toInt()}h cycle" else ""
         return MaintenanceInfo(
@@ -353,8 +351,8 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
     val lastRefill = refills.lastOrNull()
     val refillText = when {
         lastRefill == null -> "No refill seen yet, so misting is counted from the start of the history"
-        lastRefill in autoRefills -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (detected)"
-        else -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(ZONE))} (your note)"
+        lastRefill in autoRefills -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(REPORT_ZONE))} (detected)"
+        else -> "Last refill ${DAY_TIME.format(Instant.ofEpochSecond(lastRefill).atZone(REPORT_ZONE))} (your note)"
     }
 
     if (!hasWacd) {
@@ -389,8 +387,8 @@ private fun predictWaterTank(rows: List<Reading>, notes: TankNotes): Maintenance
     val timeText: String
     if (duty >= 0.05) {
         val remRealH = remMist / duty
-        val est = Instant.ofEpochSecond(rows[last].t + (remRealH * 3600).toLong()).atZone(ZONE)
-        val whenStr = roughWhen(Instant.ofEpochSecond(rows[last].t).atZone(ZONE).toLocalDate(), est)
+        val est = Instant.ofEpochSecond(rows[last].t + (remRealH * 3600).toLong()).atZone(REPORT_ZONE)
+        val whenStr = roughWhen(Instant.ofEpochSecond(rows[last].t).atZone(REPORT_ZONE).toLocalDate(), est)
         headline = "Refill $whenStr"
         detail = "~${f0(remRealH)}h left · ${f1(usedMist)}h mist used ($calLabel)"
         timeText = "It misted ${f0(duty * 100)} % of the last 24 h → ${f1(remMist)} h ÷ ${f2(duty)} ≈ ${f0(remRealH)} h → $whenStr. " +

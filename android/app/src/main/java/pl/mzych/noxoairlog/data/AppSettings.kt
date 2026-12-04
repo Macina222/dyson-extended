@@ -87,10 +87,7 @@ object AppSettings {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         themeMode = ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM
         defaultChartRange = prefs.getString("chart_range", null) ?: "H24"
-        collectorUrl = initialCollectorUrl(
-            saved = prefs.getString("collector_url", null),
-            hasHistory = context.filesDir.listFiles { f -> f.name.startsWith("readings") }?.isNotEmpty() == true,
-        )
+        collectorUrl = prefs.getString("collector_url", null) ?: ""
         homeLat = prefs.double("home_lat", DEFAULT_HOME_LAT)
         homeLon = prefs.double("home_lon", DEFAULT_HOME_LON)
         // Before town search only the phone's position could be saved (home_from_phone).

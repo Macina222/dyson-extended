@@ -52,7 +52,7 @@ Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefi
   - `hcho_app = hcho_raw / 1000` (mg/m³)
 
   The dashboard and the API use these `*_app` values everywhere. The unscaled `pm25`/`pm10`/`hcho` columns are the device's internal smoothed values.
-- Timestamps are stored in UTC and displayed in `Europe/Warsaw`.
+- Timestamps are stored in UTC and displayed in the local time zone (the phone's in the app, the collector's in `api.py`/`notify.py`).
 
 ## Duplicated logic to keep in sync
 

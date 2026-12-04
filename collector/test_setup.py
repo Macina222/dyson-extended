@@ -40,3 +40,11 @@ class ReportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LatLonTest(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(setup.parse_latlon("52.23, 21.01"), (52.23, 21.01))
+        self.assertEqual(setup.parse_latlon("-33.9 151.2"), (-33.9, 151.2))
+        for bad in ("", "abc", "52.23", "95, 10", "1, 2, 3"):
+            self.assertIsNone(setup.parse_latlon(bad), bad)

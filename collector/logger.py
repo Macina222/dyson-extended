@@ -6,7 +6,7 @@ HOME = os.path.expanduser("~")
 CFG = os.path.join(HOME, ".dyson_local.json")
 # Where env.csv goes: $DYSON_DATA_DIR if set (run.py --data-dir), else the Android shared folder on a
 # Termux phone (Syncthing copies it to the PC), else ~/DysonData (Raspberry Pi, laptop). Keep in sync
-# with data_dir() in api.py.
+# with CANDIDATES in api.py.
 LEGACY_TERMUX_DIR = os.path.join(HOME, "storage/shared/DysonData")
 OUT_DIR = (os.environ.get("DYSON_DATA_DIR")
            or (LEGACY_TERMUX_DIR if os.path.isdir(os.path.join(HOME, "storage/shared")) else None)

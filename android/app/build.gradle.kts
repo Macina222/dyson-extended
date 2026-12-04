@@ -55,3 +55,5 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
+// The app follows the phone's time zone; the tests' fixtures are Warsaw times.
+tasks.withType<Test>().configureEach { systemProperty("user.timezone", "Europe/Warsaw") }

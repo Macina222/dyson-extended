@@ -10,14 +10,15 @@ import kotlin.math.roundToInt
 /*
  * Daily report: everything the Reports → Day screen shows, computed from the local history.
  *
- * A day is midnight–midnight in Europe/Warsaw. For today (still running) the comparison day is cut
+ * A day is midnight–midnight in the phone's time zone (REPORT_ZONE). For today (still running) the comparison day is cut
  * to the same hours: today 00:00–14:05 is compared with yesterday 00:00–14:05.
  *
  * Shares are time-weighted: each reading counts for the time until the next one (at most 5 min,
  * so gaps in logging don't count).
  */
 
-val REPORT_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+/** The phone's time zone, read on every use so a zone change applies without a restart. */
+val REPORT_ZONE: ZoneId get() = ZoneId.systemDefault()
 val POLLUTANT_KEYS = listOf("pm25", "pm10", "voc", "nox", "hcho")
 val POLLUTANT_LABELS = mapOf("pm25" to "PM2.5", "pm10" to "PM10", "voc" to "VOC", "nox" to "NO₂", "hcho" to "HCHO")
 val POLLUTANT_UNITS = mapOf("pm25" to "µg/m³", "pm10" to "µg/m³", "voc" to "index", "nox" to "index", "hcho" to "mg/m³")

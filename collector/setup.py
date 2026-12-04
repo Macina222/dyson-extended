@@ -69,6 +69,15 @@ def valid_ip(v):
         return "That is not an IP address (example: 192.168.1.50)."
 
 
+def parse_latlon(v):
+    """'52.23, 21.01' → (52.23, 21.01); None if it isn't a valid latitude/longitude pair."""
+    try:
+        lat, lon = (float(x) for x in v.replace(",", " ").split())
+    except ValueError:
+        return None
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+
+
 def local_password(raw):
     """The decrypted local credentials may be JSON; the broker password is one of its fields."""
     if raw.strip().startswith("{"):
@@ -297,6 +306,14 @@ def setup_notifications():
         topic = "noxo-airlog-" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(10))
     cfg["topic"] = topic
     cfg.setdefault("server", NTFY_SERVER)
+    # Storm, gust, rain, smog and "good time to air" alerts need the home's forecast.
+    where = f"{cfg['lat']}, {cfg['lon']}" if cfg.get("lat") is not None else None
+    print("\nWeather alerts need your home's location: latitude, longitude (e.g. 52.23, 21.01 —")
+    print("in Google Maps, long-press your home and copy the numbers). Enter = skip.")
+    answer = ask("Home location", default=where,
+                 validate=lambda v: None if not v or parse_latlon(v) else "Two numbers, e.g. 52.23, 21.01.")
+    if answer:
+        cfg["lat"], cfg["lon"] = (round(x, 2) for x in parse_latlon(answer))  # ~1 km is plenty for a forecast
     tmp = NOTIFY_CFG + ".tmp"
     with open(tmp, "w") as f:
         json.dump(cfg, f, indent=1)

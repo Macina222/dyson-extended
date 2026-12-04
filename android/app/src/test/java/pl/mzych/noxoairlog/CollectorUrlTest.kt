@@ -2,8 +2,6 @@ package pl.mzych.noxoairlog
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import pl.mzych.noxoairlog.data.LEGACY_COLLECTOR_URL
-import pl.mzych.noxoairlog.data.initialCollectorUrl
 import pl.mzych.noxoairlog.data.normalizeCollectorUrl
 
 class CollectorUrlTest {
@@ -18,13 +16,6 @@ class CollectorUrlTest {
     }
 
     @Test fun blankStaysBlank() = assertEquals("", normalizeCollectorUrl("   "))
-
-    @Test fun savedAddressWins() = assertEquals("http://a:8000", initialCollectorUrl("http://a:8000", hasHistory = true))
-
-    @Test fun existingInstallKeepsOldDefault() =
-        assertEquals(LEGACY_COLLECTOR_URL, initialCollectorUrl(null, hasHistory = true))
-
-    @Test fun newInstallStartsEmpty() = assertEquals("", initialCollectorUrl(null, hasHistory = false))
 
     @Test fun addsDefaultPortWhenMissing() {
         assertEquals("http://100.64.1.2:8000", normalizeCollectorUrl("100.64.1.2"))

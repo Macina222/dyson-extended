@@ -1,29 +1,25 @@
 #!/usr/bin/env python3
 import csv
+import io
 import json
 import math
 import os
 import subprocess
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from zoneinfo import ZoneInfo
 
 PORT = 8000
-TZ = ZoneInfo("Europe/Warsaw")
 
 # Where to look for env.csv. $DYSON_DATA_DIR (set by run.py --data-dir) wins; ~/DysonData is the
 # default on a Raspberry Pi / laptop, ~/storage/shared/DysonData on a Termux phone (see logger.py).
 CANDIDATES = [
     *([Path(os.environ["DYSON_DATA_DIR"]) / "env.csv"] if os.environ.get("DYSON_DATA_DIR") else []),
-    Path(__file__).resolve().parent / "env.csv",
+    Path.home() / "storage" / "shared" / "DysonData" / "env.csv",  # same order as logger.py's OUT_DIR
     Path.home() / "DysonData" / "env.csv",
-    Path.home() / "Dyson" / "env.csv",
-    Path.home() / "storage" / "shared" / "DysonData" / "env.csv",
-    Path.home() / "storage" / "shared" / "Dyson" / "env.csv",
 ]
 
 TIERS = [
@@ -94,7 +90,7 @@ def read_battery() -> dict:
             data = {"error": "termux-battery-status timed out (is the Termux:API app installed?)"}
         except Exception as exc:
             data = {"error": f"battery read failed: {exc}"}
-        data["read_at"] = datetime.now(TZ).isoformat(timespec="seconds")
+        data["read_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         _battery_cache.update(at=time.monotonic(), data=data)
         return data
 
@@ -130,7 +126,7 @@ def parse_row(r: dict) -> dict | None:
     if not ts_raw:
         return None
     try:
-        ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")).astimezone(TZ)
+        ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")).astimezone()  # the collector's local zone = the user's home
     except ValueError:  # half-written line (phone died mid-append): skip it, don't fail every reader
         return None
     voc_raw = to_float(r.get("voc"))
@@ -202,11 +198,29 @@ def build_rows_payload(since: int, limit: int) -> dict:
     app scaling as /api/now (parse_row), `t` is epoch seconds (UTC). A timestamp logged twice
     (e.g. by two loggers at once) is sent once, with its last value, like the dashboard's load_data.
     """
-    since_iso = datetime.fromtimestamp(since, tz=ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since_iso = datetime.fromtimestamp(since, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     path = find_csv()
     picked: dict[str, dict] = {}
-    with path.open("r", encoding="utf-8", errors="replace") as f:
-        for r in csv.DictReader(f):
+    with path.open("rb") as f:
+        header = f.readline()
+        lo, hi = len(header), f.seek(0, os.SEEK_END)
+        # Rows are appended in time order: binary-search the byte offset of `since` so a sync with
+        # nothing new doesn't parse a year-long file. An unreadable probe counts as newer, so it never
+        # makes us skip rows; the filter below still drops everything up to `since`.
+        while hi - lo > 8192:
+            mid = (lo + hi) // 2
+            f.seek(mid)
+            f.readline()  # finish the line we landed in
+            ts = f.readline().split(b",", 1)[0].decode("ascii", "replace")
+            if len(ts) == len(since_iso) and ts <= since_iso:
+                lo = mid
+            else:
+                hi = mid
+        f.seek(lo)
+        if lo > len(header):
+            f.readline()
+        fields = next(csv.reader([header.decode("utf-8", "replace")]))
+        for r in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8", errors="replace"), fieldnames=fields):
             # ISO-8601 UTC strings sort chronologically, so filter before the (slower) parsing.
             ts = r.get("timestamp_utc") or ""
             if ts <= since_iso:
@@ -292,7 +306,7 @@ def build_now_payload() -> dict:
     if not rows:
         return {"error": "No rows in env.csv"}
     last = rows[-1]
-    now = datetime.now(TZ)
+    now = datetime.now().astimezone()
     age_sec = int((now - last["ts"]).total_seconds())
 
     pollutants = {}

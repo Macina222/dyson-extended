@@ -166,8 +166,9 @@ It prints a private topic name (like `noxo-airlog-k7f3q9x2`): in ntfy tap **+** 
 notification follows. (`setup.py` also offers this at the end of the first setup.)
 
 Notifications go through the public ntfy.sh server under your random topic name — only someone who knows the
-name can read them. Their text includes readings such as "PM2.5 41 µg/m³". Limits and quiet hours can be changed
-from the desktop dashboard (Settings → Notifications) or in `~/notify_config.json`.
+name can read them. Their text includes readings such as "PM2.5 41 µg/m³". Weather alerts (storm, gusts, rain, smog,
+good time to air) need your home's latitude and longitude, which `setup.py --notify` asks for. Limits, quiet hours
+and the location can be changed in `~/notify_config.json`.
 
 ## Home location
 

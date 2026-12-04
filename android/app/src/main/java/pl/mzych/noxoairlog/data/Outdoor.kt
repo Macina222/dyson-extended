@@ -189,9 +189,12 @@ suspend fun nearestStation(lat: Double, lon: Double): GiosStation? = withContext
     nearestStations(stationsJson(), lat, lon, max = 1).firstOrNull()
 }
 
-/** Open-Meteo hourly forecast from the current hour, 13 points (now + 12 h), Europe/Warsaw. */
+/** Open-Meteo `timezone=`: local times come back in the same zone the app compares them with. */
+private fun tzParam() = java.net.URLEncoder.encode(REPORT_ZONE.id, "UTF-8")
+
+/** Open-Meteo hourly forecast from the current hour, 13 points (now + 12 h), in REPORT_ZONE. */
 suspend fun fetchForecast(lat: Double, lon: Double): List<ForecastHour> = withContext(Dispatchers.IO) {
-    val base = "latitude=$lat&longitude=$lon&forecast_hours=13&timezone=Europe%2FWarsaw"
+    val base = "latitude=$lat&longitude=$lon&forecast_hours=13&timezone=${tzParam()}"
     val vars = "temperature_2m,relative_humidity_2m,dew_point_2m,precipitation_probability," +
         "precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day"
     val weather = httpGet("https://api.open-meteo.com/v1/forecast?$base&hourly=$vars")
@@ -204,7 +207,7 @@ suspend fun fetchForecast(lat: Double, lon: Double): List<ForecastHour> = withCo
 suspend fun fetchOutdoorNow(lat: Double, lon: Double): OutdoorNow = withContext(Dispatchers.IO) {
     val cur = runCatching {
         JSONObject(httpGet("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-            "&current=temperature_2m,relative_humidity_2m,dew_point_2m&timezone=Europe%2FWarsaw", timeoutMs = 5_000))
+            "&current=temperature_2m,relative_humidity_2m,dew_point_2m&timezone=${tzParam()}", timeoutMs = 5_000))
             .getJSONObject("current")
     }.getOrNull()
     fun JSONObject?.num(k: String) = this?.let { if (it.has(k) && !it.isNull(k)) it.getDouble(k) else null }
@@ -215,7 +218,7 @@ suspend fun fetchOutdoorNow(lat: Double, lon: Double): OutdoorNow = withContext(
     if (gios?.pm25 == null && gios?.pm10 == null) {
         runCatching {
             val aq = JSONObject(httpGet("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
-                "&current=pm2_5,pm10&timezone=Europe%2FWarsaw", timeoutMs = 5_000)).getJSONObject("current")
+                "&current=pm2_5,pm10&timezone=${tzParam()}", timeoutMs = 5_000)).getJSONObject("current")
             modelPm25 = aq.num("pm2_5")
             modelPm10 = aq.num("pm10")
         }

@@ -1,7 +1,7 @@
 """Checks for the collector's riskiest logic. Run:  python -m unittest discover collector"""
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -49,6 +49,19 @@ class CsvTest(unittest.TestCase):
         t3 = int(datetime.fromisoformat("2026-12-01T10:03:00+00:00").timestamp())
         self.assertEqual(pm[t3], 9.0)  # the last value wins, like the dashboard
 
+    def test_rows_after_since_in_a_big_file(self):
+        # big enough for the binary search in build_rows_payload; a broken line sits mid-file
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        lines = [(start + timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ") + ",21.0,45,5,5,5,5,10,10,1,20,ON\n"
+                 for m in range(3000)]
+        lines[1500] = "2026-12-0\n"
+        self.write("".join(lines))
+        t0 = int(start.timestamp())
+        for m in (-1, 0, 1, 777, 1499, 1500, 2998, 2999, 5000):
+            got = [r[0] for r in api.build_rows_payload(t0 + m * 60, 10000)["rows"]]
+            want = [t0 + k * 60 for k in range(max(m + 1, 0), 3000) if k != 1500]
+            self.assertEqual(got, want, f"since minute {m}")
+
     def test_load_rows_tail_matches_full_read(self):
         self.write("".join(row(m) for m in range(60)))
         full = api.load_rows(max_rows=1000)
@@ -63,10 +76,20 @@ class CsvTest(unittest.TestCase):
 class NotifyTest(unittest.TestCase):
     def test_quiet_hours_cross_midnight(self):
         cfg = {"quiet_hours": [23, 7]}
-        at = lambda h: datetime(2026, 12, 1, h, tzinfo=api.TZ)  # noqa: E731
+        at = lambda h: datetime(2026, 12, 1, h).astimezone()  # noqa: E731
         self.assertEqual([notify.in_quiet_hours(cfg, at(h)) for h in (22, 23, 0, 6, 7)],
                          [False, True, True, True, False])
         self.assertFalse(notify.in_quiet_hours({"quiet_hours": [0, 0]}, at(3)))
+
+    def test_water_tank_rule(self):
+        def fires(codes):
+            return notify.rule_water_tank([{"wacd": c} for c in codes], None, {})["firing"]
+        out = ["NONE"] * 20
+        self.assertFalse(fires(out[:-1] + ["TNKE"]))                         # one row could be a blip
+        self.assertTrue(fires(out[:-notify.TANK_EMPTY_MIN] + ["TNKE"] * notify.TANK_EMPTY_MIN))
+        self.assertFalse(fires(out[:-14] + ["TNKP"] * 14))                   # out for a refill: quiet
+        self.assertTrue(fires(["TNKP"] * notify.TANK_REMOVED_MIN))           # forgotten out
+        self.assertIsNone(notify.rule_water_tank([{"wacd": "NONE"}, {"wacd": ""}], None, {}))  # not logged
 
     def test_failed_send_keeps_the_others_saved(self):
         firing = {"firing": True, "clear": False, "title": "t", "message": "m", "priority": 3, "tags": []}

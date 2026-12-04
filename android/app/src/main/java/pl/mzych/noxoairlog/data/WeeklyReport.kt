@@ -7,7 +7,7 @@ import kotlin.math.ceil
 import kotlin.math.min
 
 /*
- * Weekly report (Reports → Week): Monday–Sunday in Europe/Warsaw, built from the same DayStats as
+ * Weekly report (Reports → Week): Monday–Sunday in the phone's time zone, built from the same DayStats as
  * the daily report. The running week is compared with the same stretch of the previous week
  * (Mon 00:00 → same weekday and time), like "today so far" vs "yesterday, same hours".
  */

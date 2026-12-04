@@ -212,6 +212,39 @@ filtr < 10 %, bateria < 20 %) dostaje kolor ostrzeżenia, żeby było widać bez
 6. **Pierwsze wydanie** (opis niżej): podpisany APK, numer wersji (dziś `versionName 1.0` / `versionCode 1`),
    GitHub Release, README z instrukcją instalacji — z prowadzeniem klik po kliku.
 
+### BEFORE RELEASE MUST FIX (audyt repo, 4 grudnia 2026)
+1. ✅ **Strefa czasowa na sztywno `Europe/Warsaw`** (`data/DailyReport.kt:20`, `data/Predictions.kt:53`,
+   `collector/api.py:16`, `collector/notify.py:173`); wykresy liczą w strefie telefonu (`ChartsScreen.kt:582`).
+   Poza Polską doba w raportach i godziny ciszy są przesunięte (Londyn o 1 h, Nowy Jork o 6 h), a wykresy
+   nie zgadzają się z raportami. Poprawka: w aplikacji `ZoneId.systemDefault()`; w `notify.py` godzina z
+   `datetime.now().astimezone()` (zegar collectora = dom użytkownika), Open-Meteo z `timezone=auto`.
+2. ✅ **Powiadomienia pogodowe nigdy się nie włączają u nowych osób** (`collector/notify.py:166-168`,
+   `collector/setup.py:285-317`): burza, porywy, smog i „good time to air” potrzebują `lat`/`lon` w
+   `~/notify_config.json`, a zapisywał je tylko porzucony dashboard. `setup.py --notify` pisze tylko temat i serwer,
+   więc 4 z 11 alertów milczą, choć setup je obiecuje. Poprawka: w `setup_notifications` zapytać raz o
+   szerokość/długość geograficzną (Enter = pomiń) i zapisać; w `docs/collector-setup.md:170` zamiast dashboardu
+   wskazać tylko `~/notify_config.json`.
+3. ✅ **`/api/rows` czyta cały `env.csv` co 30 s** (`collector/api.py:198-219`, wywołanie z `NowScreen.kt:170`):
+   plik z roku (61 MB) = 0,78 s na komputerze przy zerze nowych wierszy, telefon kilka razy wolniej, przy każdym
+   odświeżeniu każdej otwartej aplikacji. Poprawka: wiersze są w kolejności czasu → wyszukiwanie binarne po
+   bajtach (seek, pominąć urwaną linię, porównać czas, ~25 kroków), potem czytać dalej; ~15 linii, ten sam trik co
+   `load_rows`; istniejący test stronicowania to pokrywa.
+4. **Cała historia w pamięci aplikacji** (✅ `.intern()` zrobione; reszta → 1.1) (`data/HistoryStore.kt`): szczegóły i plan w sekcji „⚠️ WAŻNE w wersji 1.1”
+   niżej (~235 MB na rok). Szybka ulga już teraz: `.intern()` dla `wacd` i `clsc` w `parseCsvLine`/`rowToReading`
+   (kilka różnych wartości → ok. ⅓ mniej pamięci).
+5. ✅ **Reguły alertów bez testów** (`collector/notify.py:320-419`): testy sprawdzają tylko godziny ciszy i nieudane
+   wysłanie. Dodać jeden test `rule_water_tank` w `test_api.py`: wyjęty zbiornik do dolewki (`TNKP`) nie alarmuje
+   przez 15 min, pusty (`TNKE`) alarmuje po 2 wierszach, wyjęty 15+ min alarmuje.
+6. ✅ **Mój prywatny adres Tailscale w publicznym APK** (`data/CollectorUrl.kt:3-24`, `CollectorUrlTest.kt`):
+   `LEGACY_COLLECTOR_URL = "http://100.109.88.89:8000"` przydaje się tylko mojemu telefonowi. Gdy mój telefon
+   zapisze adres po aktualizacji: usunąć `LEGACY_COLLECTOR_URL`, `initialCollectorUrl` i ich 2 testy (~15 linii).
+7. ✅ **Martwe ścieżki i nieaktualny komentarz w collectorze** (`collector/api.py:22-26`, `collector/logger.py:9`):
+   `CANDIDATES` ma `<folder skryptu>/env.csv`, `~/Dyson/env.csv`, `~/storage/shared/Dyson/env.csv`, których logger
+   nigdy nie pisze (stary plik tam mógłby zostać podany zamiast żywego); komentarz wskazuje nieistniejące
+   `data_dir()`. Usunąć 3 wpisy, komentarz skierować na `CANDIDATES`.
+8. ✅ **Martwy wariant w `deploy.sh`** (linie 5-10): sprawdza `api.py` w głównym folderze, którego nigdy nie ma →
+   użyć wprost `$DIR/collector/api.py`.
+
 ### ⚠️ WAŻNE w wersji 1.1 — historia w pamięci (zmierzone 3 grudnia 2026)
 Aplikacja trzyma w pamięci każdy odczyt z całej historii (`HistoryStore`, ~525 tys. na rok). Pomiar na komputerze
 dla 1 roku: **~235 MB pamięci** (każdy `Reading` to obiekt z 11 opakowanymi `Double?` i 2 napisami, ~450 B
