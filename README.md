@@ -67,3 +67,7 @@ to test the saved settings: `python collector/setup.py --check`.
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## Ending
+
+Build by Macina222 x Claude. Made with <3 from Poland
