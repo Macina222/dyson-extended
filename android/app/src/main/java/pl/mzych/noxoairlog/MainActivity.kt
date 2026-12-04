@@ -100,6 +100,8 @@ fun DysonApp() {
     var tabBack by remember { mutableStateOf(BackPreview()) }
     // "What's inside" cards, opened from the Welcome Screen or Settings → About.
     var learnMoreOpen by rememberSaveable { mutableStateOf(false) }
+    // "About the data", opened from Settings → About.
+    var dataGuideOpen by rememberSaveable { mutableStateOf(false) }
     // Collector setup guide: over everything, opened from Welcome, "Collector not set up" or Settings.
     var guideOpen by rememberSaveable { mutableStateOf(false) }
     var guideStep by rememberSaveable { mutableIntStateOf(0) }
@@ -161,6 +163,11 @@ fun DysonApp() {
     PredictiveBackHandler(enabled = learnMoreOpen && !guideOpen) { events ->
         events.collect { }
         learnMoreOpen = false
+    }
+    // Back on "About the data": back to Settings → About (declared after Settings, so it wins).
+    PredictiveBackHandler(enabled = dataGuideOpen && !guideOpen) { events ->
+        events.collect { }
+        dataGuideOpen = false
     }
     // Back in the guide: one step back (the page dips with the finger), closing it from the first step.
     PredictiveBackHandler(enabled = guideOpen) { events ->
@@ -224,6 +231,7 @@ fun DysonApp() {
                 onOpenGuide = { openGuide(false) },
                 onOpenGuideStep = openGuideStep,
                 onOpenWhatsInside = { learnMoreOpen = true },
+                onOpenDataGuide = { dataGuideOpen = true },
                 modifier = Modifier.predictiveBack(settingsBack),
             )
         }
@@ -237,6 +245,13 @@ fun DysonApp() {
                 onBack = { tilesEditorOpen = false },
                 modifier = Modifier.predictiveBack(tilesBack),
             )
+        }
+        AnimatedVisibility(
+            visible = dataGuideOpen,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.85f),
+        ) {
+            DataGuideScreen(onClose = { dataGuideOpen = false })
         }
         // "What's inside" (from Welcome or Settings → About), above Settings and the editor, below the guide.
         AnimatedVisibility(

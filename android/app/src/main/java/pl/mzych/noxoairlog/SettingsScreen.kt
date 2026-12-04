@@ -86,6 +86,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -130,6 +131,7 @@ fun SettingsScreen(
     onOpenGuide: () -> Unit,
     onOpenGuideStep: (StepId) -> Unit,
     onOpenWhatsInside: () -> Unit,
+    onOpenDataGuide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.SETTINGS) }
@@ -164,8 +166,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (page == SettingsPage.ABOUT) {
-                    AboutSection(onOpenWhatsInside)
-                    DataSourcesSection()
+                    AboutSection(onOpenWhatsInside, onOpenDataGuide)
                     CreditsSection()
                     Spacer(Modifier.height(16.dp))
                     return@Column
@@ -318,83 +319,62 @@ private const val GITHUB_URL = "https://github.com/Macina222/noxo-airlog"
 const val FEEDBACK_URL = "$GITHUB_URL/issues/new/choose" // GitHub's form picker (.github/ISSUE_TEMPLATE)
 
 @Composable
-private fun AboutSection(onOpenWhatsInside: () -> Unit) {
+private fun AboutSection(onOpenWhatsInside: () -> Unit, onOpenDataGuide: () -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     // Version from the app's build settings (versionName in app/build.gradle.kts).
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
-    SettingsCard(Icons.Rounded.Info, "About") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Box(
-                Modifier.size(48.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Air, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(28.dp))
+                    modifier = Modifier.size(36.dp))
             }
-            Column(Modifier.padding(start = 12.dp)) {
-                Text("Noxo AirLog", style = MaterialTheme.typography.titleLarge)
-                Text("Version $version", style = MaterialTheme.typography.bodySmall,
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Noxo AirLog", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Made with ♥ from Poland", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Version $version", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Spacer(Modifier.height(4.dp))
+            // The same 5 cards as on the Welcome screen.
+            AboutButton(Icons.Rounded.AutoAwesome, "What's inside", onClick = onOpenWhatsInside)
+            AboutButton(Icons.Rounded.Sensors, "About the data", onClick = onOpenDataGuide)
+            AboutButton(Icons.Rounded.Code, "Source code on GitHub", external = true) { uriHandler.openUri(GITHUB_URL) }
+            AboutButton(Icons.Rounded.Feedback, "Send feedback", external = true) { uriHandler.openUri(FEEDBACK_URL) }
+            Text("Feedback opens a short form on GitHub (needs a free GitHub account).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center)
+            Text(
+                "Live air quality, history and reports for Dyson purifiers (now: Purifier Humidify+Cool " +
+                    "Formaldehyde PH2). Hobby project, not affiliated with Dyson.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
-        Text(
-            "Live air quality, history and reports for a Dyson Purifier Humidify+Cool Formaldehyde (PH2). " +
-                "A collector at home logs the purifier every minute over local MQTT; this app reads it over " +
-                "Tailscale. Hobby project, not affiliated with Dyson.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        // The same 5 cards as on the Welcome screen.
-        FilledTonalButton(onClick = onOpenWhatsInside) {
-            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text("What's inside", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
-        }
-        FilledTonalButton(onClick = { uriHandler.openUri(GITHUB_URL) }) {
-            Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text("Source code on GitHub", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
-            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-        }
-        FilledTonalButton(onClick = { uriHandler.openUri(FEEDBACK_URL) }) {
-            Icon(Icons.Rounded.Feedback, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text("Send feedback", modifier = Modifier.padding(start = 8.dp, end = 6.dp))
-            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-        }
-        Text("Opens a short form on GitHub (needs a free GitHub account).",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** Where every number in the app comes from. */
-@Composable
-private fun DataSourcesSection() {
-    SettingsCard(Icons.Rounded.Sensors, "Where the data comes from") {
-        SourceLine(Icons.Rounded.Router, "Your purifier",
-            "Read every minute by the collector at home (local MQTT) and served over Tailscale. " +
-                "Charts and Reports use a copy kept on this phone.")
-        SourceLine(Icons.Rounded.Air, "Outdoor air now",
-            "GIOŚ — the Polish Chief Inspectorate of Environmental Protection, nearest station to your home location.")
-        SourceLine(Icons.Rounded.Thermostat, "Weather & 12 h forecast",
-            "Open-Meteo (weather) and Copernicus CAMS (air-quality forecast), scaled to the live GIOŚ reading.")
-        SourceLine(Icons.Rounded.HealthAndSafety, "Scales",
-            "Dyson tiers as in the MyDyson app, WHO 2021 guidelines, and the Polish air quality index (IJP 0–6).")
     }
 }
 
 @Composable
-private fun SourceLine(icon: ImageVector, title: String, text: String) {
-    Row {
-        Box(
-            Modifier.size(32.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(18.dp))
-        }
-        Column(Modifier.padding(start = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+private fun AboutButton(icon: ImageVector, label: String, external: Boolean = false, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(label, modifier = Modifier.padding(start = 8.dp, end = 6.dp))
+        if (external) Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Opens in browser", modifier = Modifier.size(16.dp))
     }
 }
 
