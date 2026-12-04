@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NAME = "dyson-collector"                         # systemd unit / Windows task name
-LAUNCHD_LABEL = "pl.mzych.dysonextended.collector"
+LAUNCHD_LABEL = "pl.mzych.noxoairlog.collector"
 
 # (script, seconds to wait before starting it again after it stops)
 PROGRAMS = [("logger.py", 10), ("api.py", 10), ("notify.py", 30)]
@@ -101,7 +101,7 @@ def write_file(path: Path, text: str, dry: bool) -> None:
 
 def systemd_unit(data_dir: Path) -> str:
     return f"""[Unit]
-Description=Dyson Extended collector (logger, API, notifications)
+Description=Noxo AirLog collector (logger, API, notifications)
 After=network-online.target
 Wants=network-online.target
 
@@ -188,7 +188,7 @@ def uninstall(dry: bool) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Dyson Extended collector")
+    ap = argparse.ArgumentParser(description="Noxo AirLog collector")
     ap.add_argument("--data-dir", type=Path, default=Path.home() / "DysonData", help="where env.csv goes")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--install", action="store_true", help="start automatically at boot / login")

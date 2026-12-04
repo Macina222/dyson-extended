@@ -4,31 +4,32 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Monitoring and analytics dashboard for a Dyson PH2 purifier (Purifier Humidify+Cool Formaldehyde). There are two halves that run on different machines and share no code:
+**Noxo AirLog** (formerly Dyson Extended; Android package `pl.mzych.noxoairlog`, GitHub repo `noxo-airlog`): an Android app for a Dyson PH2 purifier (Purifier Humidify+Cool Formaldehyde). Never use "Dyson" in the product name; descriptions may say it works with Dyson purifiers. The parts run on different machines and share no code:
 
 - **Collector** (`collector/`): runs under Termux on an always-on Android phone (SSH alias `xperia-collector`, Tailscale host `xperia-5-iii`). It talks to the purifier over local MQTT and appends one row per minute to `env.csv`.
-- **Dashboard** (`app.py`): a single-file Streamlit app on the desktop. It reads `~/Dyson/env.csv`, which Syncthing copies over from the phone's `~/storage/shared/DysonData/env.csv`.
+- **Android app** (`android/`): the product. Reads the collector API over Tailscale.
+- **Legacy dashboard** (`legacy/app.py`, `legacy/diagnose.py`): the old single-file Streamlit app, **not maintained** (user decision, 4 Dec 2026). Don't add features to it and don't mirror Android changes into it. It reads `~/Dyson/env.csv`, which Syncthing copies over from the phone's `~/storage/shared/DysonData/env.csv`.
 
 There is no linter config or packaging. Dependencies are installed by hand (see below). Tests: `python -m unittest discover collector` (collector paging, CSV tail reads, notify quiet hours / failed sends) and the Android unit tests under `android/app/src/test`.
 
 ## Commands
 
 ```bash
-# Dashboard (desktop); the venv lives at .venv/
+# Legacy dashboard (desktop); the venv lives at .venv/
 pip install streamlit pandas numpy plotly
-streamlit run app.py                 # serves on :8501; theme comes from .streamlit/config.toml
+cd legacy && streamlit run app.py    # legacy, unmaintained; serves on :8501; theme from legacy/.streamlit/
 
 # Try it with the sample data
 mkdir -p ~/Dyson && cp data/env.csv ~/Dyson/env.csv
 
 # Pipeline health check (Tailscale, collector API :8000, Termux SSH :8022, Syncthing CSV freshness, Streamlit :8501)
-python diagnose.py [--peer HOST] [--ssh-user u0_a27] [--json]
+python legacy/diagnose.py [--peer HOST] [--ssh-user u0_a27] [--json]
 
 # Deploy the collector: scp logger.py, api.py, notify.py, setup.py, start.sh to the phone's ~/, then run ~/start.sh there
 ./deploy.sh
 ```
 
-`collector/setup.py` is the one-time purifier setup (Dyson account login with an e-mailed code via `libdyson_rest`, pick the purifier, its IP, local MQTT check under its own client ID) and writes `~/.dyson_local.json`, which `logger.py` reads; `logger.py` exits with a hint when that file is missing. `--ip` changes only the IP, `--check` only tests, `--notify` (also offered after the first setup) picks a random ntfy topic (`dyson-ext-…`), merges it into `~/notify_config.json` (keeps the dashboard's other keys) and sends a test push. The Dyson password/token is never stored.
+`collector/setup.py` is the one-time purifier setup (Dyson account login with an e-mailed code via `libdyson_rest`, pick the purifier, its IP, local MQTT check under its own client ID) and writes `~/.dyson_local.json`, which `logger.py` reads; `logger.py` exits with a hint when that file is missing. `--ip` changes only the IP, `--check` only tests, `--notify` (also offered after the first setup) picks a random ntfy topic (`noxo-airlog-…`), merges it into `~/notify_config.json` (keeps the dashboard's other keys) and sends a test push. The Dyson password/token is never stored.
 
 Off the phone (Raspberry Pi, Linux/Windows/macOS computer) the collector runs via `collector/run.py`: a stdlib supervisor that keeps `logger.py`, `api.py` and `notify.py` going (restart delays 10/10/30 s, logs in `<data dir>/logs`), and `--install` / `--uninstall` set up autostart (systemd user unit, Windows Task Scheduler, launchd; `--dry-run` prints the steps). The data folder is `$DYSON_DATA_DIR` (set by `run.py --data-dir`, default `~/DysonData`); `logger.py` falls back to `~/storage/shared/DysonData` when `~/storage/shared` exists (Termux), and `api.py`'s `CANDIDATES` list both. On non-Termux devices `read_battery` reads a Linux laptop battery from sysfs or reports "no battery on this collector".
 
@@ -55,6 +56,8 @@ Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefi
 
 ## Duplicated logic to keep in sync
 
+`legacy/app.py` is no longer kept in sync: the items below that name app.py now describe where a port came from (the parity fixtures were generated from it). The collector ↔ Android pairs still must stay in sync.
+
 `collector/api.py` is deliberately stdlib-only (it runs on Termux with no pandas) and has its own copies of logic that also lives in `app.py`. If you change one side, update the other:
 
 - The tier names and colors (`TIERS`) and the per-pollutant cutoffs (`CUTOFFS` in api.py, `DYSON_CUTOFFS` in app.py) — also `DYSON_CUTOFFS` in `android/.../data/Severity.kt` (the Now card's severity chart, port of `severity_score`)
@@ -71,7 +74,7 @@ api.py serves `/api/now`, `/api/history`, and a mobile HTML status page at `/`. 
 
 `collector/notify.py` (stdlib; imports `load_rows`/`read_battery` from `api.py`) sends ntfy push notifications with per-episode hysteresis (`~/notify_state.json`). Its config `~/notify_config.json` is written by the dashboard's Settings → Notifications ("Push to collector" over SSH, since Syncthing is send-only phone → desktop); indoor limits come from the dashboard's alert thresholds. Run `python ~/notify.py --dry-run` on the phone to see what it would send.
 
-## `app.py` structure
+## `legacy/app.py` structure (unmaintained)
 
 The file is roughly 3.7k lines, ordered top to bottom as follows:
 

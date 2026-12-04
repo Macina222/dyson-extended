@@ -280,7 +280,7 @@ Ekran(y) pierwszego uruchomienia, krok po kroku, dla kogoś, kto ma tylko oczysz
 z prawdą (hasło i kod idą raz do serwerów Dysona, więc NIE pisać „nigdy nie opuszczają urządzenia”):
 > **Your data stays home.** Your Dyson password is sent only to Dyson, once, to fetch your purifier's local key —
 > it is never saved. After that the collector talks to the purifier only on your home network. There is no
-> Dyson Extended server: readings go from your collector straight to your phone.
+> Noxo AirLog server: readings go from your collector straight to your phone.
 Do tego w Settings → About sekcja „Privacy”: brak własnego serwera i analityki; Outside wysyła przybliżone
 współrzędne domu do Open-Meteo i GIOŚ (pogoda / jakość powietrza); Tailscale tylko łączy urządzenia
 (ruch szyfrowany między nimi).

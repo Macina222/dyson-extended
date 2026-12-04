@@ -34,7 +34,7 @@ NTFY_SERVER = "https://ntfy.sh"
 MQTT_PORT = 1883
 CHECK_TIMEOUT_S = 15
 # Not the logger's client: two MQTT clients with one ID keep kicking each other off the purifier.
-CHECK_CLIENT_ID = "dyson-extended-setup"
+CHECK_CLIENT_ID = "noxo-airlog-setup"
 
 
 def ask(prompt, default=None, validate=None):
@@ -194,7 +194,7 @@ def setup_notifications():
         pass
     else:
         # Random, so nobody can guess it: on ntfy.sh anyone who knows a topic can read it.
-        topic = "dyson-ext-" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(10))
+        topic = "noxo-airlog-" + "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(10))
     cfg["topic"] = topic
     cfg.setdefault("server", NTFY_SERVER)
     tmp = NOTIFY_CFG + ".tmp"
@@ -206,7 +206,7 @@ def setup_notifications():
     print("\nOn your phone: install the ntfy app (F-Droid or Google Play), tap +, and subscribe to")
     print(f"    {topic}")
     print(f"(server {cfg['server']}). You'll get: water tank empty, pollution episodes, good times to air the flat.")
-    body = json.dumps({"topic": topic, "title": "Dyson Extended", "priority": 3,
+    body = json.dumps({"topic": topic, "title": "Noxo AirLog", "priority": 3,
                        "message": "Notifications work! This is a test from your collector."}).encode()
     req = urllib.request.Request(cfg["server"].rstrip("/"), data=body,
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -218,14 +218,14 @@ def setup_notifications():
 
 
 def main():
-    p = argparse.ArgumentParser(description="Dyson Extended collector setup")
+    p = argparse.ArgumentParser(description="Noxo AirLog collector setup")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--ip", action="store_true", help="only change the purifier's IP address")
     g.add_argument("--check", action="store_true", help="only test the saved settings")
     g.add_argument("--notify", action="store_true", help="set up push notifications (ntfy)")
     args = p.parse_args()
 
-    print("Dyson Extended — collector setup\n")
+    print("Noxo AirLog — collector setup\n")
     if args.notify:
         setup_notifications()
         sys.exit(0)

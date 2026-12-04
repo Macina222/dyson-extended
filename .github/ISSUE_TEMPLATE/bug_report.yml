@@ -17,7 +17,7 @@ body:
     id: app_version
     attributes:
       label: App version
-      description: Settings → About, under "Dyson Extended"
+      description: Settings → About, under "Noxo AirLog"
       placeholder: "1.0"
   - type: input
     id: android_version

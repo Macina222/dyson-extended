@@ -133,7 +133,7 @@ def send(cfg: dict, title: str, message: str, priority: int = 3, tags: list[str]
 # --------------------------------------------------------------------- forecast
 
 def _get_json(url: str, timeout: float = 10, headers: dict | None = None):
-    req = urllib.request.Request(url, headers={"User-Agent": "DysonExtended/1.0", **(headers or {})})
+    req = urllib.request.Request(url, headers={"User-Agent": "NoxoAirLog/1.0", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 

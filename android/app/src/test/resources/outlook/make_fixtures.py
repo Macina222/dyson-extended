@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[6]
 OUT = Path(__file__).resolve().parent
 
 # Load app.py's functions without starting the Streamlit dashboard.
-src = (ROOT / "app.py").read_text().rsplit("\ndashboard()", 1)[0]
-g = {"__name__": "appmod", "__file__": str(ROOT / "app.py")}
+src = (ROOT / "legacy" / "app.py").read_text().rsplit("\ndashboard()", 1)[0]
+g = {"__name__": "appmod", "__file__": str(ROOT / "legacy" / "app.py")}
 exec(compile(src, "app.py", "exec"), g)
 build_outdoor_outlook = g["build_outdoor_outlook"]
 

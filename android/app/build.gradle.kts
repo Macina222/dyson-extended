@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "pl.mzych.dysonextended"
+    namespace = "pl.mzych.noxoairlog"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "pl.mzych.dysonextended"
+        applicationId = "pl.mzych.noxoairlog"
         minSdk = 34
         targetSdk = 37
         versionCode = 1

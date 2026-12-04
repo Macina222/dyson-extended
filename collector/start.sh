@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Starts the collector on a Termux phone. Works from wherever the files are: ~/ (deploy.sh copies them
-# there) or the cloned repo (~/dyson-extended/collector). Logs stay in ~/.
+# there) or the cloned repo (~/noxo-airlog/collector). Logs stay in ~/.
 DIR="$(dirname "$(readlink -f "$0")")"   # follows the Termux:Boot symlink
 termux-wake-lock
 # sshd only if installed (deploy.sh needs it; a fresh phone may not have openssh)

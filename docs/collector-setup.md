@@ -1,7 +1,7 @@
 # Setting up the collector
 
 The **collector** is a small always-on device at home. Every minute it reads your Dyson purifier over your
-home Wi-Fi, keeps the history, and serves it to the Dyson Extended app. The app walks you through the same
+home Wi-Fi, keeps the history, and serves it to the Noxo AirLog app. The app walks you through the same
 steps (first launch, or **Set up collector**); this page is the long version.
 
 ## Choose the collector device
@@ -13,7 +13,7 @@ steps (first launch, or **Set up collector**); this page is the long version.
 ## What you need
 
 - Your purifier on your home Wi-Fi and set up in the **MyDyson** app.
-- **Tailscale** (free) on the collector and on the phone with Dyson Extended, signed in to the same account.
+- **Tailscale** (free) on the collector and on the phone with Noxo AirLog, signed in to the same account.
   It lets the app reach the collector from anywhere, over an encrypted connection.
 - On a phone: **Termux**, **Termux:API** and **Termux:Boot** from [F-Droid](https://f-droid.org)
   (the Google Play versions are outdated).
@@ -29,7 +29,7 @@ Open Termux and type, one line at a time (allow storage access when asked):
 ```bash
 pkg install python python-cryptography termux-api git
 termux-setup-storage
-git clone https://github.com/Macina222/dyson-extended
+git clone https://github.com/Macina222/noxo-airlog
 pip install libdyson-rest paho-mqtt
 ```
 
@@ -38,7 +38,7 @@ pip install libdyson-rest paho-mqtt
 In a terminal on the Pi (or over SSH):
 
 ```bash
-git clone https://github.com/Macina222/dyson-extended
+git clone https://github.com/Macina222/noxo-airlog
 python3 -m venv ~/dyson-venv
 ~/dyson-venv/bin/pip install libdyson-rest paho-mqtt
 ```
@@ -52,7 +52,7 @@ Raspberry Pi OS doesn't allow installing Python packages system-wide, so they go
 on macOS run `xcode-select --install` first if you don't have the command line tools):
 
 ```bash
-git clone https://github.com/Macina222/dyson-extended
+git clone https://github.com/Macina222/noxo-airlog
 python3 -m venv ~/dyson-venv
 ~/dyson-venv/bin/pip install libdyson-rest paho-mqtt
 ```
@@ -62,7 +62,7 @@ Use `~/dyson-venv/bin/python` instead of `python` in the next steps.
 **Windows** — in PowerShell:
 
 ```powershell
-git clone https://github.com/Macina222/dyson-extended
+git clone https://github.com/Macina222/noxo-airlog
 py -m pip install libdyson-rest paho-mqtt
 ```
 
@@ -71,7 +71,7 @@ Use `py` instead of `python` in the next steps. No git? Use **Code → Download 
 ## Connect your purifier
 
 ```bash
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 python setup.py              # Pi / Linux / macOS: ~/dyson-venv/bin/python setup.py · Windows: py setup.py
 ```
 
@@ -80,9 +80,9 @@ its IP address (find it in your router's list of devices, or in the MyDyson app'
 
 > **Your data stays home.** Your Dyson password is sent only to Dyson, once, to fetch your purifier's local
 > key — it is never saved. After that the collector talks to the purifier only on your home network. There is
-> no Dyson Extended server: readings go from your collector straight to your phone.
+> no Noxo AirLog server: readings go from your collector straight to your phone.
 
-Later (in `~/dyson-extended/collector`, with the same python as above): `setup.py --ip` changes only the purifier's IP,
+Later (in `~/noxo-airlog/collector`, with the same python as above): `setup.py --ip` changes only the purifier's IP,
 `setup.py --check` tests the saved settings.
 
 ## Reserve the purifier's IP
@@ -96,7 +96,7 @@ for the purifier. If the address changes anyway, run `setup.py --ip` on the coll
 **Raspberry Pi**
 
 ```bash
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 ~/dyson-venv/bin/python run.py --install
 sudo loginctl enable-linger $USER
 ```
@@ -104,7 +104,7 @@ sudo loginctl enable-linger $USER
 **Linux**
 
 ```bash
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 ~/dyson-venv/bin/python run.py --install
 sudo loginctl enable-linger $USER
 ```
@@ -112,14 +112,14 @@ sudo loginctl enable-linger $USER
 **macOS**
 
 ```bash
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 ~/dyson-venv/bin/python run.py --install
 ```
 
 **Windows** (PowerShell)
 
 ```powershell
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 py run.py --install
 ```
 
@@ -129,10 +129,10 @@ On macOS and Windows it starts when you log in: turn on automatic login and turn
 **Android phone**
 
 ```bash
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 bash start.sh
 mkdir -p ~/.termux/boot
-ln -sf ~/dyson-extended/collector/start.sh ~/.termux/boot/start-dyson.sh
+ln -sf ~/noxo-airlog/collector/start.sh ~/.termux/boot/start-dyson.sh
 ```
 
 Open the Termux:Boot app once, turn off battery optimisation for Termux in Android settings, and keep the phone
@@ -145,11 +145,11 @@ pollution episodes, a good time to air the flat (quiet at night). Install the fr
 Google Play), then on the collector:
 
 ```bash
-cd ~/dyson-extended/collector
+cd ~/noxo-airlog/collector
 python setup.py --notify     # Pi / Linux / macOS: ~/dyson-venv/bin/python · Windows: py
 ```
 
-It prints a private topic name (like `dyson-ext-k7f3q9x2`): in ntfy tap **+** and subscribe to it. A test
+It prints a private topic name (like `noxo-airlog-k7f3q9x2`): in ntfy tap **+** and subscribe to it. A test
 notification follows. (`setup.py` also offers this at the end of the first setup.)
 
 Notifications go through the public ntfy.sh server under your random topic name — only someone who knows the
@@ -166,7 +166,7 @@ only the town name you type goes to the Open-Meteo search. Until you set it, War
 ## Connect the app
 
 In the Tailscale app on your phone, tap the collector and copy its address (`100.x.y.z`, or a name ending in
-`.ts.net`). In Dyson Extended paste it in the last step of the guide (or **Settings → Advanced → Collector**) and
+`.ts.net`). In Noxo AirLog paste it in the last step of the guide (or **Settings → Advanced → Collector**) and
 tap **Test connection**. `http://` and port `8000` are added for you.
 
 Not connecting? Check that Tailscale is on, on both devices, and that the collector is running

@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DysonExtended"
+rootProject.name = "NoxoAirLog"
 include(":app")
