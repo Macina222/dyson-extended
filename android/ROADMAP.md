@@ -361,6 +361,10 @@ Kiedy aplikacja będzie gotowa: Claude prowadzi użytkownika przez pierwsze wyda
 (keystore, którego nie wolno zgubić ani wrzucić do repo), numer wersji, GitHub Release z plikiem APK
 i opisem zmian, README z instrukcją instalacji. Wszystko klik po kliku.
 
+**Zasada wydań (przycisk „Check for updates”, `data/Updates.kt`):** tag każdego GitHub Release = `v` + `versionName`
+z `app/build.gradle.kts` (np. `versionName = "1.1"` → tag `v1.1`), wydanie nie jako draft ani pre-release
+(GitHub `releases/latest` je pomija). Przy każdym wydaniu podnieś też `versionCode` o 1.
+
 ## Etap 5 — Dodatki
 
 - **Widżet na ekran główny**: buźka + PM2.5 + stan zbiornika (Jetpack Glance).

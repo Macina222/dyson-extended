@@ -37,6 +37,10 @@ Off the phone (Raspberry Pi, Linux/Windows/macOS computer) the collector runs vi
 
 Optional: `OPENROUTER_API_KEY` (and `OPENROUTER_BASE_URL`) turn on the AI Briefing feature. The key can also be entered in the UI.
 
+## Releases
+
+The About screen's "Check for updates" (`android/.../data/Updates.kt`) reads GitHub's `releases/latest` and compares its tag with `versionName`. So every GitHub Release tag must be `v` + `versionName` from `android/app/build.gradle.kts` (e.g. `v1.1`), published as a full release (not draft/pre-release, which `latest` skips), and `versionCode` goes up by 1 each release.
+
 ## Data contract: `env.csv`
 
 `collector/logger.py` defines the schema in `COLS`: `timestamp_utc`, `temp_c`, `humidity_pct`, smoothed `pm25`/`pm10`, `pm25_raw`/`pm10_raw`, `voc`, `nox`, `hcho`, `hcho_raw`, followed by the device-state keys in `STATE_KEYS` (`fpwr fnsp auto hume humt hflr haut rect msta wacd cltr nmod wath cdrr clcr fdir oson osal osau ancp oscs faults`), stored as raw Dyson MQTT strings. This PH04 reports the deep-clean stage as `clcr` (older code used `clsc`; `load_data` and `api.parse_row` alias it). `fdir` ON = front/cooling jet, OFF = back/diffused; `ancp` is the oscillation preset (`0045`/`0090`/`0180`/`0350`/`CUST`/`BRZE` = Breeze). The logger also dumps the full latest product-state to `~/dyson_state.json` on the phone for discovering further keys.

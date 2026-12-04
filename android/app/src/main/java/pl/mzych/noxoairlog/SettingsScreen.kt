@@ -32,6 +32,10 @@ import androidx.compose.ui.draw.rotate
 import pl.mzych.noxoairlog.data.CheckResult
 import pl.mzych.noxoairlog.data.CheckStatus
 import pl.mzych.noxoairlog.data.runDiagnose
+import pl.mzych.noxoairlog.data.LatestRelease
+import pl.mzych.noxoairlog.data.fetchLatestRelease
+import pl.mzych.noxoairlog.data.isNewerVersion
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -358,6 +362,7 @@ private fun AboutSection(onOpenWhatsInside: () -> Unit, onOpenDataGuide: () -> U
             AboutButton(Icons.Rounded.Sensors, "About the data", onClick = onOpenDataGuide)
             AboutButton(Icons.Rounded.Code, "Source code on GitHub", external = true) { uriHandler.openUri(GITHUB_URL) }
             AboutButton(Icons.Rounded.Feedback, "Send feedback", external = true) { uriHandler.openUri(FEEDBACK_URL) }
+            UpdateCheck(version)
             Text("Feedback opens a short form on GitHub (needs a free GitHub account).",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center)
@@ -368,6 +373,45 @@ private fun AboutSection(onOpenWhatsInside: () -> Unit, onOpenDataGuide: () -> U
                 textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+/** "Check for updates": asks GitHub for the newest release, offers its page when it is newer. */
+@Composable
+private fun UpdateCheck(version: String) {
+    val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var newer by remember { mutableStateOf<LatestRelease?>(null) }
+    val current = newer
+    if (current != null) {
+        AboutButton(Icons.Rounded.CloudDownload, "Get version ${current.version}", external = true) {
+            uriHandler.openUri(current.url)
+        }
+    } else {
+        AboutButton(Icons.Rounded.Refresh, if (checking) "Checking…" else "Check for updates") {
+            if (checking) return@AboutButton
+            checking = true
+            scope.launch {
+                runCatching { fetchLatestRelease() }
+                    .onSuccess { r ->
+                        if (isNewerVersion(r.version, version)) newer = r
+                        status = if (isNewerVersion(r.version, version)) "Version ${r.version} is available."
+                        else "You're up to date."
+                    }
+                    .onFailure { e ->
+                        // 404 = no release published yet
+                        status = if (e is java.io.FileNotFoundException) "You're up to date."
+                        else "Couldn't reach GitHub. Check your internet connection."
+                    }
+                checking = false
+            }
+        }
+    }
+    status?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center)
     }
 }
 
