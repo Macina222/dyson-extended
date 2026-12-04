@@ -212,7 +212,7 @@ internal fun AirQualityDetails(data: NowData) {
     val tint = LocalContentColor.current
     Column {
         DetailRow(Icons.Rounded.Flag, "Overall = the worst of the 5 sensors on Dyson's scale (same tiers as MyDyson).", tint)
-        DetailRow(Icons.Rounded.Speed, "Dominant = the sensor furthest into its tier right now.", tint)
+        DetailRow(Icons.Rounded.Speed, "Dominant = the sensor with the worst score on Dyson's scale right now.", tint)
         DetailRow(Icons.AutoMirrored.Rounded.ShowChart,
             "Severity chart: the worst sensor's score every 2 min over 6 h — below 1.0 is Good, 1–2 Moderate, 2–3 Bad.", tint)
         Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

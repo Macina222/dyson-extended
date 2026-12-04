@@ -1,6 +1,6 @@
 # Noxo AirLog
 
-An **Android app for Dyson air purifiers**: monitoring, analysing and predicting maintenance of the **Dyson Purifier Humidify+Cool Formaldehyde (PH2)**, fed by a small always-on collector that logs the purifier over local MQTT. Not affiliated with or endorsed by Dyson; "Dyson" is used only to say which devices it works with.
+An **Android app for Dyson air purifiers**: monitoring, analysing and predicting maintenance of the **Dyson Purifier Humidify+Cool Formaldehyde (PH04)**, fed by a small always-on collector that logs the purifier over local MQTT. Not affiliated with or endorsed by Dyson; "Dyson" is used only to say which devices it works with.
 
 The old desktop Streamlit dashboard lives in [`legacy/`](legacy/README.md) and is no longer maintained.
 
@@ -19,7 +19,7 @@ The old desktop Streamlit dashboard lives in [`legacy/`](legacy/README.md) and i
 
 - **Now** — overall air quality with a 6 h severity chart, user-chosen **Quick tiles** (water tank, filter, outside air, airing window, …), temperature and humidity comfort, five sensors with 6 h sparklines.
 - **Outside** — indoor vs outdoor air (GIOŚ station + Open-Meteo), 12 h forecast in Polish air-quality-index colours, the best time to air the flat, storm / wind / smog warnings.
-- **State** — purifier settings at a glance and maintenance predictions for the filter, water tank and deep clean (same calculations as the dashboard).
+- **State** — purifier settings at a glance and maintenance predictions for the filter, water tank and deep clean.
 - **Charts** — the full history kept on the phone (6 h – 7 days), touch to read values, min / avg / P95 / max, and **pollution spikes with a suspected cause** (your note, cooking, cleaning, an open window, sprays) marked as ongoing or past.
 - **Reports** — day, week and month: score vs the previous period, takeaways, time in each air-quality class (Dyson or Polish IJP), routine heatmap, calendar, pollution episodes and recovery time.
 - Material 3 Expressive, swipe between tabs, predictive back, works offline from its local copy.
@@ -42,7 +42,7 @@ The app reads the collector's REST API (`collector/api.py`) over Tailscale. Buil
 ### Collector Node (Android phone, Raspberry Pi, Linux / Windows / macOS computer)
 
 Step-by-step guide for every device: **[docs/collector-setup.md](docs/collector-setup.md)** (the Android app shows
-the same guide on first launch). In short, on any always-on device on the same network as your Dyson PH2:
+the same guide on first launch). In short, on any always-on device on the same network as your Dyson purifier:
 
 ```bash
 pip install libdyson-rest paho-mqtt

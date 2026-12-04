@@ -108,9 +108,10 @@ fun DataGuideScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("never") }
                         append(" stored).")
                     })
-                    Para("Every minute the collector asks for the current state and appends one row to env.csv: PM2.5, PM10, " +
-                        "VOC, NO₂, formaldehyde, temperature, humidity and the settings (fan speed, mode, humidifier, " +
-                        "filter life, warnings such as an empty tank).")
+                    Para("Every minute the collector asks the purifier for its sensor readings and warnings, and appends one row " +
+                        "to env.csv: PM2.5, PM10, VOC, NO₂, formaldehyde, temperature, humidity and the latest settings " +
+                        "(fan speed, mode, humidifier, filter life, warnings such as an empty tank). Settings the purifier " +
+                        "changes arrive as soon as they happen.")
                     Para("The collector serves the file over Tailscale, a private network between your own devices. The app " +
                         "downloads only the new rows and keeps a copy on this phone, so Charts and Reports work offline. " +
                         "There is no Noxo AirLog server: nobody else sees your readings.")
@@ -118,7 +119,9 @@ fun DataGuideScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
                         "VOC and NO₂ as Dyson's 0–10 index.")
                 }
                 GuideCard(Icons.Rounded.Public, "Other sources", "Outdoor air, weather and the scales", open == "sources", { toggle("sources") }) {
-                    Bullet("GIOŚ", "The Polish Chief Inspectorate of Environmental Protection: outdoor PM2.5 now, from the station nearest your home location.")
+                    Bullet("GIOŚ", "The Polish Chief Inspectorate of Environmental Protection: outdoor PM2.5 and PM10 now, from the " +
+                        "nearest station with a fresh reading. GIOŚ covers Poland only; elsewhere, or when no station nearby " +
+                        "has a fresh reading, the app shows the CAMS model value instead.")
                     Bullet("Open-Meteo", "Weather and the 12 h forecast (temperature, rain, wind gusts, storms), free and without an account.")
                     Bullet("Copernicus CAMS", "The European air-quality forecast. It is a model and often misses local smog, so the app " +
                         "scales it by how far it is from the live GIOŚ reading (at most ×0.5 – ×2).")
@@ -141,7 +144,7 @@ fun DataGuideScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
                     WeeklyBarDrawing()
                     Para("The dot is the median: half the week was below it, so it is a typical moment. The bar ends at P95, " +
                         "the bad moments. The dashed line is your limit. Green: even P95 stays under it; amber: only the " +
-                        "peaks cross it; red: the air was above it at least half the time.")
+                        "peaks cross it; red: the air was above it more than half the time.")
                     SubTitle("Outside: house vs weather")
                     HouseVsSkyDrawing()
                     Para("The house is your indoor air, the other shape is outside. Its form is the weather (sun, cloud, drop, " +
@@ -150,11 +153,11 @@ fun DataGuideScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
                     SubTitle("The rest, in short")
                     Bullet("Severity · 6 h (Now)", "The worst sensor at each moment on the Dyson scale: 0–1 Good, 1–2 Moderate, " +
                         "2–3 Bad and so on. The higher the line, the worse the air.")
-                    Bullet("Time in tier (Reports)", "The share of the day each Dyson tier (or IJP class) lasted.")
-                    Bullet("Dominant (Reports)", "Which sensor was the worst one most often.")
-                    Bullet("Calendar (Month)", "One square per day, coloured by that day's PM2.5. Tap a day to open it.")
-                    Bullet("Rhythm of the day (Month)", "Hours × days of the week: darker = more pollution at that hour, so " +
-                        "regular habits (cooking, airing) show up as stripes.")
+                    Bullet("Time in air quality class (Reports)", "The share of the day each Dyson tier (or IJP class) lasted.")
+                    Bullet("Main pollutant (Reports)", "Which sensor was the worst one most often.")
+                    Bullet("Daily PM2.5 (Month)", "One square per day, coloured by that day's average PM2.5. Tap a day to open it.")
+                    Bullet("Daily rhythm (Month)", "Weekday × hour: the average of the chosen sensor at each hour of each " +
+                        "weekday, so regular habits (cooking, airing) show up as stripes.")
                 }
                 GuideCard(Icons.Rounded.MenuBook, "Glossary", null, open == "glossary", { toggle("glossary") }) {
                     Bullet("P95", "95th percentile: 95 % of readings were at or below it.")
@@ -174,8 +177,8 @@ fun DataGuideScreen(onClose: () -> Unit, modifier: Modifier = Modifier) {
                         "lasts (24 h until it has seen one), then divides what is left by how much it misted in the last " +
                         "24 h. It shows a part of the day, not an exact time, because it is a prediction.")
                     Bullet("Deep clean", "The purifier counts down misting hours to its next deep clean; the app turns that " +
-                        "into a date using your recent misting per day.")
-                    Para("Every prediction card on the State tab has \"How is this calculated?\" with your own numbers.")
+                        "into a date using how many hours a day it has misted since the last deep clean.")
+                    Para("Tap a prediction card on the State tab to see how it is worked out, with your own numbers.")
                 }
                 GuideCard(Icons.Rounded.Link, "Data sources", "Websites of everything the app uses", open == "links", { toggle("links") }) {
                     SourceLink("GIOŚ — outdoor air & IJP index", "powietrze.gios.gov.pl", "https://powietrze.gios.gov.pl/pjp/home")

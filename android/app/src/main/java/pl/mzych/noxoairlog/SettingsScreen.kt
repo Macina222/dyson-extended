@@ -361,7 +361,7 @@ private fun AboutSection(onOpenWhatsInside: () -> Unit, onOpenDataGuide: () -> U
                 textAlign = TextAlign.Center)
             Text(
                 "Live air quality, history and reports for Dyson purifiers (now: Purifier Humidify+Cool " +
-                    "Formaldehyde PH2). Hobby project, not affiliated with Dyson.",
+                    "Formaldehyde PH04). Hobby project, not affiliated with Dyson.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
