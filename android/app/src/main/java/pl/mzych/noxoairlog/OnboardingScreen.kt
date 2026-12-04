@@ -91,6 +91,9 @@ import pl.mzych.noxoairlog.data.githubLink
 import pl.mzych.noxoairlog.data.guideSteps
 import pl.mzych.noxoairlog.data.normalizeCollectorUrl
 import pl.mzych.noxoairlog.data.testCollector
+import pl.mzych.noxoairlog.data.SUPPORTED_PURIFIERS
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.MoreHoriz
 
 private val OK_GREEN = Color(0xFF22C55E)
 
@@ -163,7 +166,7 @@ private fun Feature(icon: ImageVector, text: String) {
 // =================================================================================================
 
 /**
- * The collector setup guide (9 steps). [step] is owned by the caller (so the back gesture can step back);
+ * The collector setup guide (10 steps). [step] is owned by the caller (so the back gesture can step back);
  * [onBack] = previous step or close; [onClose] = the ✕ button; [onFinished] = address saved.
  */
 @Composable
@@ -256,6 +259,7 @@ private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
         Text(s.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(s.body, style = MaterialTheme.typography.bodyLarge)
 
+        if (s.id == StepId.SUPPORTED) SupportedList()
         if (s.id == StepId.DEVICE) DeviceChoice()
         if (s.id == StepId.HOME_LOCATION) HomeLocationPicker()
         if (s.commands.isNotEmpty()) {
@@ -276,6 +280,7 @@ private fun StepContent(s: GuideStep, onFinished: () -> Unit) {
 }
 
 private fun stepIcon(id: StepId): ImageVector = when (id) {
+    StepId.SUPPORTED -> Icons.Rounded.Air
     StepId.DEVICE -> Icons.Rounded.Router
     StepId.NEEDS -> Icons.Rounded.Checklist
     StepId.INSTALL -> Icons.Rounded.Download
@@ -285,6 +290,37 @@ private fun stepIcon(id: StepId): ImageVector = when (id) {
     StepId.NOTIFY -> Icons.Rounded.Notifications
     StepId.HOME_LOCATION -> Icons.Rounded.Home
     StepId.CONNECT_APP -> Icons.Rounded.Link
+}
+
+/** The supported models, then a "More coming soon" row. */
+@Composable
+private fun SupportedList() {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SUPPORTED_PURIFIERS.forEach { (name, type) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer).padding(14.dp),
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text("Dyson $name", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text("Product type $type", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(14.dp),
+        ) {
+            Icon(Icons.Rounded.MoreHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("More coming soon", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
 }
 
 /** Android phone / Raspberry Pi / Computer; a computer then asks for its system (Windows / macOS / Linux). */

@@ -1,0 +1,35 @@
+name: My purifier isn't supported
+description: Send the report from  setup.py --report  so the app can learn your Dyson purifier
+title: "New purifier: "
+labels: [new-purifier]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! Run `python setup.py --report` on your collector: it fills in this form for you.
+        The report contains no serial number, IP address or password.
+  - type: input
+    id: model
+    attributes:
+      label: Purifier model
+      description: As shown in the MyDyson app, e.g. "Purifier Hot+Cool Formaldehyde HP09"
+    validations:
+      required: true
+  - type: input
+    id: product_type
+    attributes:
+      label: Product type
+      description: Filled in by setup.py --report (e.g. 438M)
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Filled in by setup.py --report, or paste the contents of ~/dyson_report.json
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?
+      description: Optional, e.g. what the purifier was doing (humidifying, heating, night mode) during the report

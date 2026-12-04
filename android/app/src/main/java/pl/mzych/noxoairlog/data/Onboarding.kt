@@ -1,7 +1,7 @@
 package pl.mzych.noxoairlog.data
 
 /**
- * Content of the collector setup guide (Welcome → 9 steps), per collector device. Keep it in sync with
+ * Content of the collector setup guide (Welcome → 10 steps), per collector device. Keep it in sync with
  * docs/collector-setup.md (same steps, commands and anchors) and with collector/setup.py / run.py / start.sh.
  */
 /** Where the collector runs. A computer is chosen in two taps: "Computer", then its system. */
@@ -13,7 +13,7 @@ enum class CollectorDevice(val label: String, val hint: String, val isComputer: 
     WINDOWS("Windows", "Windows 10 or 11", isComputer = true),
 }
 
-enum class StepId { DEVICE, NEEDS, INSTALL, CONNECT_PURIFIER, RESERVE_IP, START, NOTIFY, HOME_LOCATION, CONNECT_APP }
+enum class StepId { SUPPORTED, DEVICE, NEEDS, INSTALL, CONNECT_PURIFIER, RESERVE_IP, START, NOTIFY, HOME_LOCATION, CONNECT_APP }
 
 data class GuideStep(
     val id: StepId,
@@ -33,10 +33,16 @@ private const val DOC_URL = "$REPO_URL/blob/main/docs/collector-setup.md"
 
 /** Every anchor the guide links to; docs/collector-setup.md must have a heading for each. */
 val GUIDE_ANCHORS = setOf(
-    "choose-the-collector-device", "what-you-need", "install-android-phone", "install-raspberry-pi",
+    "supported-purifiers", "choose-the-collector-device", "what-you-need", "install-android-phone", "install-raspberry-pi",
     "install-computer", "connect-your-purifier", "reserve-the-purifiers-ip", "start-automatically", "notifications",
     "home-location", "connect-the-app",
 )
+
+/**
+ * Purifiers the app understands: name + MQTT product type. Keep in sync with SUPPORTED in
+ * collector/setup.py and the list in docs/collector-setup.md.
+ */
+val SUPPORTED_PURIFIERS = listOf("Purifier Humidify+Cool Formaldehyde (PH04)" to "358K")
 
 fun githubLink(anchor: String): String = "$DOC_URL#$anchor"
 
@@ -47,7 +53,7 @@ const val PRIVACY_NOTE = "Your data stays home. Your Dyson password is sent only
     "purifier's local key — it is never saved. After that the collector talks to the purifier only on your home " +
     "network. There is no Noxo AirLog server: readings go from your collector straight to your phone."
 
-/** The 9 steps; [device] == null (not chosen yet) gives generic wording with the Linux commands. */
+/** The 10 steps; [device] == null (not chosen yet) gives generic wording with the Linux commands. */
 fun guideSteps(device: CollectorDevice?): List<GuideStep> {
     val d = device ?: CollectorDevice.LINUX
     // Raspberry Pi OS, Debian/Ubuntu and macOS have no bare `python` and block system-wide pip, so they
@@ -65,6 +71,15 @@ fun guideSteps(device: CollectorDevice?): List<GuideStep> {
     val sameNetwork = "• Your purifier on your home Wi-Fi, set up in the MyDyson app\n"
     val tailscale = "• Tailscale on the collector and on this phone, signed in to the same account"
     return listOf(
+        GuideStep(
+            StepId.SUPPORTED, "Supported purifiers",
+            "Noxo AirLog works with these Dyson purifiers so far. More are coming: every new model needs a short " +
+                "report from someone who owns it.",
+            note = "Not on the list? Go through the next steps anyway, up to \"Connect your purifier\". setup.py " +
+                "sees that your model isn't supported yet and offers to send a report (no serial number, IP or " +
+                "password) through a GitHub form. That's all I need to add it.",
+            anchor = "supported-purifiers",
+        ),
         GuideStep(
             StepId.DEVICE, "Choose the collector",
             "The collector is a small always-on device at home. Every minute it reads your purifier over Wi-Fi " +

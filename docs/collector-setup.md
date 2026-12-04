@@ -4,6 +4,18 @@ The **collector** is a small always-on device at home. Every minute it reads you
 home Wi-Fi, keeps the history, and serves it to the Noxo AirLog app. The app walks you through the same
 steps (first launch, or **Set up collector**); this page is the long version.
 
+## Supported purifiers
+
+| Purifier | Product type |
+| --- | --- |
+| Dyson Purifier Humidify+Cool Formaldehyde (PH04) | 358K |
+
+More are coming: every new model needs a short report from someone who owns it. **Not on the list?** Go
+through the steps below up to [Connect your purifier](#connect-your-purifier). `setup.py` sees that your
+model isn't supported yet and offers to make a report (no serial number, IP or password). It opens a
+GitHub form with the report filled in (a free GitHub account is needed). You can make it again later with
+`setup.py --report`.
+
 ## Choose the collector device
 
 - **Android phone** — an old phone that stays at home, plugged in (runs in Termux).
@@ -83,7 +95,8 @@ its IP address (find it in your router's list of devices, or in the MyDyson app'
 > no Noxo AirLog server: readings go from your collector straight to your phone.
 
 Later (in `~/noxo-airlog/collector`, with the same python as above): `setup.py --ip` changes only the purifier's IP,
-`setup.py --check` tests the saved settings.
+`setup.py --check` tests the saved settings, `setup.py --report` makes the report for an unsupported model
+(see [Supported purifiers](#supported-purifiers)).
 
 ## Reserve the purifier's IP
 
